@@ -1,0 +1,514 @@
+{
+  "id": "scorePosting05AB",
+  "name": "05 - score posting",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "d81af798-82f3-568f-978e-558395eb5cce",
+      "name": "Called to score"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "id": "74597c9d-baa1-5195-9dbe-e05bb2c35d1b",
+      "name": "Run by hand"
+    },
+    {
+      "parameters": {
+        "jsCode": "// A saved request, for tests from the terminal\nreturn [{ json: {} }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        200
+      ],
+      "id": "9cc18206-212c-5362-a4f6-c046affddcb2",
+      "name": "Test input"
+    },
+    {
+      "parameters": {
+        "jsCode": "// The request from the caller (04 - tailor or 07 - collect postings), or the test input,\n// plus this workflow's settings and a hash of the posting text (a changed text is extracted again)\nconst input = $input.first().json;\nconst { posting, inventory } = input;\nif (!posting?.text || !posting.unique_key) throw new Error('The request needs posting.text and posting.unique_key');\nif (!inventory?.prompt_text || !inventory.experience_ids?.length) throw new Error('The request needs the inventory');\nif (!input.user_filter) throw new Error('The request needs user_filter');\n\n// Short, stable hash of a text (cyrb53), the same one clean_posting.js uses\nconst hash = (str) => {\n  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;\n  for (let i = 0; i < str.length; i++) {\n    const ch = str.charCodeAt(i);\n    h1 = Math.imul(h1 ^ ch, 2654435761);\n    h2 = Math.imul(h2 ^ ch, 1597334677);\n  }\n  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);\n  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);\n  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);\n};\n\nreturn [{\n  json: {\n    ...input,\n    base_id: 'YOUR_AIRTABLE_BASE_ID',\n    model_sonnet: 'claude-sonnet-5-5',\n    model_haiku: 'claude-haiku-5-5',\n    samples: 5,\n    text_hash: hash(posting.text.trim()),\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ],
+      "id": "eff9f6c0-ccb5-5909-a9fe-0201aef63717",
+      "name": "Settings"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{ $('Settings').first().json.base_id }}/Job%20Postings",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "filterByFormula",
+              "value": "=AND({unique_key} = '{{ $('Settings').first().json.posting.unique_key.replace(/'/g, \"\\\\'\") }}', {{ $('Settings').first().json.user_filter }})"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        672,
+        0
+      ],
+      "id": "f855bc88-ee95-5556-a09a-05b8e84de956",
+      "name": "Find posting",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// The requirements are saved with the posting (Job Requirements). They are reused when the\n// posting was scored before with exactly this text, so the same posting is always split the same way.\n// no_cache: true (tests) always extracts again. A row saved before role_field existed is extracted again once.\nconst req = $('Settings').first().json;\nconst row = ($input.first().json.records || [])[0];\nconst ids = row?.fields.requirements || [];\nconst cached = !req.no_cache && Boolean(row) && row.fields.text_hash === req.text_hash && ids.length > 0\n  && Boolean(row.fields.role_field);\nreturn [{\n  json: {\n    cached,\n    ids,\n    job_title: row?.fields.job_title || '',\n    company: row?.fields.company || '',\n    position_level: row?.fields.position_level || '',\n    role_field: row?.fields.role_field || '',\n    location: row?.fields.location || '',\n    work_mode: row?.fields.work_mode || 'Unknown',\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        0
+      ],
+      "id": "335b51aa-1d76-5268-b01a-0b479658fbb3",
+      "name": "Plan cache"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "8b075a7e-c1cf-5d5f-a88c-ab96410123c1",
+              "leftValue": "={{ $json.cached }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        0
+      ],
+      "id": "198ac3dc-a220-5729-a9e7-79b6ea7cb97f",
+      "name": "Saved?"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{ $('Settings').first().json.base_id }}/Job%20Requirements",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "filterByFormula",
+              "value": "={{ 'OR(' + $json.ids.map((id) => `RECORD_ID() = '${id}'`).join(', ') + ')' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1344,
+        -160
+      ],
+      "id": "3068bb87-c44e-53f3-9f7f-87fc8320501f",
+      "name": "Get saved requirements",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// The saved requirements, in the order they were written, in the extraction's shape\nconst plan = $('Plan cache').first().json;\nconst body = $input.first().json;\nif (body.offset) throw new Error('More than 100 saved requirements, Get saved requirements needs paging');\nconst byId = Object.fromEntries((body.records || []).map((r) => [r.id, r.fields]));\nconst requirements = plan.ids.filter((id) => byId[id]).map((id) => ({\n  name: byId[id].requirement_name,\n  kind: byId[id].kind,\n  importance: byId[id].importance,\n  wording_in_posting: byId[id].wording_in_posting || '',\n}));\nif (requirements.some((r) => !r.name || !r.kind || !r.importance)) throw new Error('A saved requirement is missing its name, kind or importance');\nreturn [{\n  json: {\n    cached: true,\n    job_title: plan.job_title,\n    company: plan.company,\n    position_level: plan.position_level,\n    role_field: plan.role_field,\n    location: plan.location,\n    work_mode: plan.work_mode,\n    requirements,\n    cost_usd: 0,\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        -160
+      ],
+      "id": "f1fc592b-d5a7-511f-903f-3534d7077b2c",
+      "name": "Saved requirements"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Claude call 1 (Sonnet), once per posting: list the posting's requirements.\n// It does not judge them against my profile: that is done 5 times by Haiku next.\n// The list is saved with the posting, so the same posting always has the same requirements.\nconst req = $('Settings').first().json;\nconst ROLE_FIELDS = ['Data & analytics', 'Software development', 'QA & automation', 'Information systems & IT', 'Hardware & electronics', 'Business & operations', 'Other'];\nconst { posting, inventory } = req;\n\nconst system = `You read one job posting for a job-search tool and list its requirements. Another step compares them with a candidate's profile later, so do not judge any candidate here.\n\nRequirements\n- List every distinct requirement the posting states: the requirements or qualifications sections, and the skills the responsibilities clearly need. Merge duplicates. Skip benefits, company descriptions, equal-opportunity text and generic phrases with no content (\"passionate\", \"team player\"), unless the posting lists a soft skill as an explicit requirement.\n- Granularity, so the same posting is always split the same way:\n  - One requirement per distinct skill, tool, degree, experience demand or condition.\n  - Alternatives are one requirement: \"Python or R\", \"AWS/GCP\", \"a language such as Java or C#\" (name it after the alternatives, e.g. \"Python or R\").\n  - A list of tools that are each required (\"Python, SQL and Spark\") is one requirement per tool.\n  - Do not split one skill into its parts (\"SQL queries and SQL optimization\" is \"SQL\").\n- importance: \"Must\" unless the posting marks it as optional (\"advantage\", \"a plus\", \"preferred\", \"nice to have\", \"bonus\", \"יתרון\"), then \"Nice to have\".\n- kind: Skill (a programming language, tool, framework, database, cloud service, method or domain), Soft skill (a personal or interpersonal quality: teamwork, communication, independence, learning ability, problem solving, leadership, attention to detail and the like), Experience (years or type of work experience), Education (degree, field, student status), Language (a human language), Other (logistics a profile cannot show: availability, hours, start date, location, commute, security clearance, driving license and the like).\n- name: for a Skill or Language, the common canonical name at the level a job posting names it, in one to four words (\"Apache Spark\", \"Tableau\", \"Deep learning\"). When the same skill is in the skills list below under another spelling (\"Postgres\" and \"PostgreSQL\"), use the list's spelling. For other kinds, a short label such as \"B.Sc. in a relevant field\" or \"2+ years in data analysis\".\n- wording_in_posting: the posting's own words for it, shortened if long.\n\nposition_level, from the title and the text:\n- Student: a student position (part-time for current students, \"student\", \"סטודנט\", \"משרת סטודנט\").\n- Intern: an internship.\n- Junior: entry level or new graduates, up to about 2 years of experience.\n- Mid+: anything that asks for more experience.\n\nrole_field, the main field of the work itself (not of the company):\n- Data & analytics: data analysis, BI, data engineering, data science, machine learning.\n- Software development: writing software (backend, frontend, full stack, mobile, embedded software).\n- QA & automation: software testing, test automation, validation by writing tests or scripts.\n- Information systems & IT: information systems, ERP/CRM, IT, system administration, networks, cyber operations.\n- Hardware & electronics: hardware, electronics, chips, mechanical or other non-software engineering.\n- Business & operations: office, administration, HR, finance, sales, marketing, customer support, operations.\n- Other: anything else.\n\nlocation: where the job is, in the posting's words (\"Tel Aviv\", \"Haifa / Yokneam\", \"Israel\"); an empty string when it does not say.\nwork_mode: Remote when the posting says the job is fully remote, Hybrid when it mixes office and home, On-site when it says the work is at the office, else Unknown.\n\nAlso return the job title and the company name as the posting gives them (an empty string when it does not).`;\n\nconst userContent = [\n  '<posting>',\n  posting.title ? `Title: ${posting.title}` : '',\n  posting.company ? `Company: ${posting.company}` : '',\n  posting.text,\n  '</posting>', '',\n  '<skill_names_for_spelling>', inventory.skill_names.join(', '), '</skill_names_for_spelling>', '',\n  'List the requirements of the posting.',\n].filter((l) => l !== '').join('\\n');\n\nconst schema = {\n  type: 'object',\n  additionalProperties: false,\n  required: ['job_title', 'company', 'position_level', 'role_field', 'location', 'work_mode', 'requirements'],\n  properties: {\n    job_title: { type: 'string' },\n    company: { type: 'string' },\n    position_level: { type: 'string', enum: ['Student', 'Intern', 'Junior', 'Mid+'] },\n    role_field: { type: 'string', enum: ROLE_FIELDS },\n    location: { type: 'string' },\n    work_mode: { type: 'string', enum: ['On-site', 'Hybrid', 'Remote', 'Unknown'] },\n    requirements: {\n      type: 'array',\n      items: {\n        type: 'object',\n        additionalProperties: false,\n        required: ['name', 'kind', 'importance', 'wording_in_posting'],\n        properties: {\n          name: { type: 'string' },\n          kind: { type: 'string', enum: ['Skill', 'Soft skill', 'Experience', 'Education', 'Language', 'Other'] },\n          importance: { type: 'string', enum: ['Must', 'Nice to have'] },\n          wording_in_posting: { type: 'string' },\n        },\n      },\n    },\n  },\n};\n\nreturn [{\n  json: {\n    body: {\n      model: req.model_sonnet,\n      max_tokens: 8000,\n      fallbacks: 'default',\n      system,\n      messages: [{ role: 'user', content: userContent }],\n      output_config: { format: { type: 'json_schema', schema } },\n    },\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        160
+      ],
+      "id": "f78cd4b1-502b-553f-91a0-73e4c1ad3df4",
+      "name": "Build extraction"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "anthropicApi",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2026-10-21"
+            },
+            {
+              "name": "anthropic-beta",
+              "value": "server-side-fallback-2026-07-01"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1568,
+        160
+      ],
+      "id": "72866f7a-f865-5722-a45d-a83152395d1c",
+      "name": "Ask Sonnet: extract",
+      "credentials": {
+        "anthropicApi": {
+          "id": "qLrtEjMls0zyi1Wy",
+          "name": "Anthropic account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Reads Sonnet's list of requirements\nconst res = $input.first().json;\nif (res.stop_reason === 'refusal') throw new Error(`Claude declined the extraction: ${JSON.stringify(res.stop_details || {})}`);\nif (res.stop_reason === 'max_tokens') throw new Error('The extraction was cut off (max_tokens)');\nif (res.stop_reason !== 'end_turn') throw new Error(`Unexpected stop_reason: ${res.stop_reason}`);\nconst out = JSON.parse((res.content || []).find((b) => b.type === 'text')?.text || 'null');\nif (!out?.requirements?.length) throw new Error('Claude found no requirements in the posting');\nconst usage = res.usage || {};\nreturn [{\n  json: {\n    cached: false,\n    job_title: out.job_title,\n    company: out.company,\n    position_level: out.position_level,\n    role_field: out.role_field,\n    location: out.location,\n    work_mode: out.work_mode,\n    requirements: out.requirements,\n    cost_usd: ((usage.input_tokens || 0) * 2 + (usage.output_tokens || 0) * 10) / 1e6,\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1792,
+        160
+      ],
+      "id": "700807fa-0d98-5f1e-9959-524e440bfe9b",
+      "name": "Check extraction"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Claude calls 2-6 (Haiku, in parallel): each one judges every requirement against my\n// profile on its own. Their votes give each requirement a probability of being met, and the\n// spread of the 5 scores shows how sure the score is. Each call sees the requirements in its\n// own random order, so the order does not push every sample the same way.\nconst req = $('Settings').first().json;\nconst { posting, inventory } = req;\n// From the saved list or from the extraction, whichever branch ran\nconst ex = $input.first().json;\n// Logistics (kind Other: availability, location, clearance) are not judged or scored:\n// a profile cannot show them, so they are returned as \"check yourself\"\nconst logistics = ex.requirements.filter((r) => r.kind === 'Other');\n// Soft skills are not judged or scored either (2026-12-09): they are listed in the answer as asked\n// for. Lists saved before that day call them Skill: a name from the list below counts as one too.\n// The whole name must match (\"Data communication\" is not a soft skill, \"Communication skills\" is).\n// My profile's Soft skill category is not used: it holds Troubleshooting, which a NOC job means technically.\nconst SOFT = /^(strong |good |excellent )?(team ?work|team player|(verbal |written |interpersonal )?communication|interpersonal|collaboration|leadership|independence|independent (work|learning|learner)|working independently|self[- ]?(learning|learner|motivated|motivation)|motivation|motivated|fast learner|quick learner|learning ability|ability to learn|problem[- ]solving|analytical (thinking|skills)|critical thinking|creativity|responsibility|ownership|proactive|proactivity|initiative|multi[- ]?tasking|time management|attention to detail|detail[- ]oriented|organi[sz]ational|organi[sz]ation|adaptability|flexibility|customer orientation|service orientation|presentation|curiosity|working under pressure|work ethic)( skills?| abilit(y|ies))?$/i;\nconst isSoft = (r) => r.kind === 'Soft skill' || (r.kind === 'Skill' && SOFT.test(String(r.name).trim()));\nconst softSkills = ex.requirements.filter(isSoft).map((r) => ({ ...r, kind: 'Soft skill' }));\nconst requirements = ex.requirements.filter((r) => r.kind !== 'Other' && !isSoft(r)).map((r, i) => ({ ...r, id: `R${i + 1}` }));\nif (!requirements.length) throw new Error('The posting has no requirements to judge (only logistics and soft skills)');\n\n// 04 - tailor also asks which two projects to show on the CV. Another caller sends no list, and\n// with two projects or fewer there is nothing to choose\nconst cvProjects = inventory.cv_projects || [];\nconst askProjects = cvProjects.length > 2;\n\nconst system = `You check one candidate's verified profile against a list of requirements from one job posting, for a job-search tool. The candidate is a third-year Information Systems Engineering student looking for a student position. The result decides whether they apply, so be accurate and honest in both directions: do not inflate a match, and do not miss real evidence.\n\nFor every requirement give match_level:\n- Met: the profile shows it in use.\n- Partial: the profile shows something close but weaker (a related tool, fewer years, only coursework where real use is asked for, or a skill that only appears on the \"Listed skills\" item when the posting asks for depth).\n- Missing: nothing in the profile shows it.\n\nRules\n- A skill that only appears on the \"Listed skills\" item is listed, not demonstrated: Met for a plain requirement (\"knowledge of SQL\"), Partial when the posting asks for experience or depth.\n- An alternative (\"Python or R\") is Met when the profile shows one of them.\n- A spoken language in the profile skills (category Spoken language) is Met at any level the posting asks for, even when it only appears on the \"Listed skills\" item: the candidate is fluent in it.\n- For years of professional experience, count only jobs and military service, and say so in the evidence. For student positions, a current degree counts as Met for \"student in a relevant degree\".\n- evidence: one short sentence that names what in the profile shows it, or what is missing. experience_ids: the ids (E1, E2...) of the items that show it, empty when Missing.\n- Use only the profile below. Do not assume the candidate has a skill because it often comes with another one.\n- Judge every requirement id exactly once.\n\nAlso return strengths: the requirements you judged Met that help this application most, at most 5, strongest first. For each its id and proof: at most 8 words naming what in the profile shows it (for example \"Flask backend of the Football project\"), not a sentence and without repeating the requirement.${askProjects ? `\n\nAlso return best_projects: the CV has room for two projects from the list in cv_projects. Give the ids of the two that an employer hiring for this posting would most want to see, best first. Compare all of them with the skills the posting requires and with the work it describes: the tasks, the tools, the kind of data or system. A quality that every project shows (independence, accuracy, analytical thinking) is no reason to prefer one, and neither is a higher grade.` : ''}`;\n\nconst shuffle = (list) => {\n  const a = [...list];\n  for (let i = a.length - 1; i > 0; i--) {\n    const j = Math.floor(Math.random() * (i + 1));\n    [a[i], a[j]] = [a[j], a[i]];\n  }\n  return a;\n};\n\nconst schema = {\n  type: 'object',\n  additionalProperties: false,\n  required: ['judgments', 'strengths', ...(askProjects ? ['best_projects'] : [])],\n  properties: {\n    judgments: {\n      type: 'array',\n      items: {\n        type: 'object',\n        additionalProperties: false,\n        required: ['id', 'match_level', 'evidence', 'experience_ids'],\n        properties: {\n          id: { type: 'string', enum: requirements.map((r) => r.id) },\n          match_level: { type: 'string', enum: ['Met', 'Partial', 'Missing'] },\n          evidence: { type: 'string' },\n          experience_ids: { type: 'array', items: { type: 'string', enum: inventory.experience_ids } },\n        },\n      },\n    },\n    strengths: {\n      type: 'array',\n      items: {\n        type: 'object',\n        additionalProperties: false,\n        required: ['id', 'proof'],\n        properties: { id: { type: 'string', enum: requirements.map((r) => r.id) }, proof: { type: 'string' } },\n      },\n    },\n    ...(askProjects ? { best_projects: { type: 'array', items: { type: 'string', enum: cvProjects.map((p) => p.id) }, description: 'Two different ids, best first' } } : {}),\n  },\n};\n\nconst samples = Number(req.samples) || 5;\nreturn Array.from({ length: samples }, () => {\n  const listed = shuffle(requirements)\n    .map((r) => `[${r.id}] (${r.importance}; ${r.kind}) ${r.name}: \"${r.wording_in_posting}\"`)\n    .join('\\n');\n  const userContent = [\n    '<posting>', posting.title ? `Title: ${posting.title}` : '', posting.text, '</posting>', '',\n    '<requirements>', listed, '</requirements>', '',\n    '<profile_experience>', inventory.prompt_text.experience, '</profile_experience>', '',\n    '<profile_skills>', inventory.prompt_text.skills, '</profile_skills>', '',\n    // In a random order too, so the first one gets no advantage\n    ...(askProjects ? ['<cv_projects>', shuffle(cvProjects).map((p) => `[${p.id}] ${p.name}`).join('\\n'), '</cv_projects>', ''] : []),\n    `Judge every requirement against the profile${askProjects ? ', then choose the two projects' : ''}.`,\n  ].filter((l) => l !== '').join('\\n');\n  return {\n    json: {\n      requirements,\n      logistics,\n      soft_skills: softSkills,\n      job_title: ex.job_title,\n      company: ex.company,\n      position_level: ex.position_level,\n      role_field: ex.role_field,\n      location: ex.location,\n      work_mode: ex.work_mode,\n      cached: ex.cached,\n      extract_cost: ex.cost_usd || 0,\n      body: {\n        model: req.model_haiku,\n        max_tokens: 8000,\n        system,\n        messages: [{ role: 'user', content: userContent }],\n        output_config: { format: { type: 'json_schema', schema } },\n      },\n    },\n  };\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2016,
+        0
+      ],
+      "id": "a7121eff-0755-50cf-9259-38fb2d345bad",
+      "name": "Build judge requests"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "anthropicApi",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2026-10-21"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2240,
+        0
+      ],
+      "id": "c9cfd1a7-724c-5c74-bcb6-1a9bc000ad4f",
+      "name": "Ask Haiku: judge",
+      "credentials": {
+        "anthropicApi": {
+          "id": "qLrtEjMls0zyi1Wy",
+          "name": "Anthropic account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ---------- Location: how far a job is from home, and how much that lowers its priority.\n// Home is in the north (Haifa). Up to NEAR_KM the job counts in full; from there the factor falls\n// in a straight line to FAR_FACTOR at FAR_KM; past FAR_KM (the south) the job is not relevant.\n// Remote work counts in full; hybrid work is halfway between its distance factor and 1.\n// The match score itself is not changed: location only orders and filters suggestions.\nconst HOME = { name: 'Haifa', lat: 32.794, lon: 34.989 };\nconst NEAR_KM = 35;\nconst FAR_KM = 110; // keeps Rehovot and Yavne (105 km), leaves out Ashdod (114), Jerusalem (115) and everything south\nconst FAR_FACTOR = 0.6;\nconst UNKNOWN_FACTOR = 0.8;\n\n// Approximate centers of the cities where Israeli tech jobs are; names in English and Hebrew\nconst CITIES = [\n  [['haifa', 'חיפה', 'matam', 'מת\"ם'], 32.794, 34.989], [['yokneam', 'yoqneam', 'yokne\\'am', 'יקנעם'], 32.659, 35.106],\n  [['nesher', 'נשר'], 32.766, 35.044], [['kiryat ata', 'קרית אתא'], 32.809, 35.106], [['kiryat bialik', 'קרית ביאליק'], 32.828, 35.086],\n  [['kiryat motzkin', 'קרית מוצקין'], 32.837, 35.078], [['tirat carmel', 'טירת כרמל'], 32.761, 34.972], [['nazareth', 'נצרת'], 32.702, 35.297],\n  [['nof hagalil', 'נוף הגליל', 'nazareth illit'], 32.709, 35.327], [['migdal haemek', 'מגדל העמק'], 32.676, 35.241],\n  [['afula', 'עפולה'], 32.608, 35.289], [['karmiel', 'כרמיאל'], 32.919, 35.296], [['acre', 'akko', 'עכו'], 32.928, 35.082],\n  [['nahariya', 'נהריה'], 33.006, 35.094], [['tefen', 'תפן'], 32.98, 35.27], [['misgav', 'משגב'], 32.86, 35.25],\n  [['tiberias', 'טבריה'], 32.795, 35.531], [['safed', 'tsfat', 'צפת'], 32.965, 35.496], [['kiryat shmona', 'קרית שמונה'], 33.207, 35.571],\n  [['zichron yaakov', 'zikhron', 'זכרון יעקב'], 32.571, 34.953], [['caesarea', 'קיסריה'], 32.519, 34.904], [['or akiva', 'אור עקיבא'], 32.508, 34.919],\n  [['hadera', 'חדרה'], 32.434, 34.919], [['pardes hanna', 'פרדס חנה'], 32.473, 34.972], [['netanya', 'נתניה'], 32.332, 34.86],\n  [['kfar saba', 'כפר סבא'], 32.175, 34.907], [['raanana', 'ra\\'anana', 'רעננה'], 32.184, 34.871], [['hod hasharon', 'הוד השרון'], 32.15, 34.892],\n  [['herzliya', 'herzliyya', 'הרצליה'], 32.166, 34.844], [['ramat hasharon', 'רמת השרון'], 32.146, 34.84], [['rosh haayin', 'rosh ha\\'ayin', 'ראש העין'], 32.096, 34.957],\n  [['petah tikva', 'petach tikva', 'petah tiqva', 'פתח תקווה', 'פתח תקוה'], 32.087, 34.887], [['bnei brak', 'בני ברק'], 32.081, 34.833],\n  [['ramat gan', 'רמת גן'], 32.068, 34.824], [['givatayim', 'גבעתיים'], 32.072, 34.811], [['tel aviv', 'tel-aviv', 'tlv', 'jaffa', 'yafo', 'תל אביב', 'יפו'], 32.085, 34.782],\n  [['holon', 'חולון'], 32.016, 34.779], [['bat yam', 'בת ים'], 32.023, 34.751], [['or yehuda', 'אור יהודה'], 32.029, 34.856],\n  [['airport city', 'איירפורט סיטי'], 32.005, 34.874], [['yehud', 'יהוד'], 32.033, 34.888], [['lod', 'לוד'], 31.951, 34.895],\n  [['ramla', 'רמלה'], 31.929, 34.866], [['modiin', 'modi\\'in', 'מודיעין'], 31.899, 35.008], [['rishon lezion', 'rishon le', 'ראשון לציון'], 31.964, 34.804],\n  [['ness ziona', 'nes ziona', 'נס ציונה'], 31.93, 34.799], [['rehovot', 'רחובות'], 31.894, 34.811], [['yavne', 'יבנה'], 31.878, 34.739],\n  [['jerusalem', 'ירושלים'], 31.778, 35.218], [['beit shemesh', 'בית שמש'], 31.747, 34.989], [['ashdod', 'אשדוד'], 31.804, 34.655],\n  [['kiryat gat', 'קרית גת'], 31.61, 34.764], [['ashkelon', 'אשקלון'], 31.669, 34.574], [['sderot', 'שדרות'], 31.525, 34.596],\n  [['beer sheva', 'beersheba', 'be\\'er sheva', 'beer-sheva', 'באר שבע'], 31.252, 34.791], [['dimona', 'דימונה'], 31.069, 35.033],\n  [['eilat', 'אילת'], 29.558, 34.952],\n];\nconst REGION_KM = [[/north|צפון|galil|גליל/i, 45], [/sharon|שרון/i, 70], [/center|central|מרכז|gush dan|גוש דן/i, 90], [/south|דרום|negev|נגב/i, 190]];\n\nfunction kmBetween(a, b) {\n  const rad = (d) => (d * Math.PI) / 180;\n  const dLat = rad(b.lat - a.lat);\n  const dLon = rad(b.lon - a.lon);\n  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;\n  return 6371 * 2 * Math.asin(Math.sqrt(h));\n}\n\n// location: the posting's words for where the job is; workMode: On-site / Hybrid / Remote / Unknown.\n// Returns { km, city, factor, relevant, note }; km is null when the place is unknown.\nfunction locationFit(location, workMode) {\n  const text = String(location || '').toLowerCase();\n  // A whole name, not part of a longer word (\"lod\" is not in \"melody\")\n  const has = (n) => {\n    const esc = n.toLowerCase().replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');\n    return new RegExp(`(^|[^a-zא-ת])${esc}($|[^a-zא-ת])`).test(text);\n  };\n  let best = null;\n  for (const [names, lat, lon] of CITIES) {\n    if (names.some(has)) {\n      const km = kmBetween(HOME, { lat, lon });\n      // A posting that names several places: the nearest one counts\n      if (!best || km < best.km) best = { km, city: names[0] };\n    }\n  }\n  if (!best) for (const [re, km] of REGION_KM) if (re.test(text)) { best = { km, city: text.match(re)[0] }; break; }\n  const remote = workMode === 'Remote' || /remote|מרחוק/i.test(text);\n  if (remote) return { km: best ? Math.round(best.km) : null, city: best?.city || 'remote', factor: 1, relevant: true, note: 'remote' };\n  if (!best) return { km: null, city: '', factor: UNKNOWN_FACTOR, relevant: true, note: 'location not stated' };\n  const km = Math.round(best.km);\n  if (km > FAR_KM) return { km, city: best.city, factor: 0, relevant: false, note: `${km} km from ${HOME.name}: too far` };\n  let factor = km <= NEAR_KM ? 1 : 1 - ((km - NEAR_KM) / (FAR_KM - NEAR_KM)) * (1 - FAR_FACTOR);\n  if (workMode === 'Hybrid') factor += (1 - factor) / 2;\n  factor = Math.round(factor * 100) / 100;\n  return { km, city: best.city, factor, relevant: true, note: `${km} km from ${HOME.name}${workMode === 'Hybrid' ? ', hybrid' : ''}` };\n}\n// ---------- end of location\n\n// Combines the 5 independent Haiku judgments into one result (instead of trusting a single call).\n//   Per requirement: p = (Met + 0.5 x Partial) / votes, and the majority level (a tie goes to Partial).\n//   Per sample: the score (Must weighs 2, Nice to have 1; Met 1, Partial 0.5, Missing 0)\n//   and its recommendation (Apply >= 70, Stretch >= 45, else Skip; 2+ Musts missing -> at most Stretch).\n//   Score = the mean of the sample scores, with their lowest and highest as the range.\n//   Recommendation = the majority of the samples; a split of 3/2 or closer is marked borderline.\n// The output keeps the shape the old \"Check analysis\" had, so 04's later steps read it unchanged.\n// Logistics (kind Other) were not judged: they come out apart, as \"check yourself\".\n// Location: locationFit (location.js, added before this code) gives the distance from home and\n// a factor that orders suggestions; priority = score x factor. The score itself stays pure fit.\nconst asked = $('Build judge requests').all().map((i) => i.json);\nconst meta = asked[0];\nconst requirements = meta.requirements;\nconst ids = new Set(requirements.map((r) => r.id));\n\nconst WEIGHT = { Must: 2, 'Nice to have': 1 };\nconst EARN = { Met: 1, Partial: 0.5, Missing: 0 };\nconst recommend = (score, mustMissing) => {\n  const r = score >= 70 ? 'Apply' : score >= 45 ? 'Stretch' : 'Skip';\n  return r === 'Apply' && mustMissing >= 2 ? 'Stretch' : r;\n};\n\n// ---------- read the samples; a failed or incomplete call is left out (at least 3 must be usable)\nlet judgeCost = 0;\nconst samples = [];\nconst problems = [];\nfor (const item of $input.all()) {\n  const res = item.json;\n  const usage = res.usage || {};\n  judgeCost += ((usage.input_tokens || 0) * 0.1 + (usage.output_tokens || 0) * 0.5) / 1e6;\n  if (res.error || res.stop_reason !== 'end_turn') {\n    problems.push(res.error?.message || res.stop_reason || 'no answer');\n    continue;\n  }\n  let out;\n  try {\n    out = JSON.parse((res.content || []).find((b) => b.type === 'text')?.text || 'null');\n  } catch (e) {\n    problems.push('unreadable JSON');\n    continue;\n  }\n  const byId = {};\n  for (const j of out?.judgments || []) if (ids.has(j.id) && !byId[j.id]) byId[j.id] = j;\n  if (Object.keys(byId).length < ids.size) {\n    problems.push(`judged ${Object.keys(byId).length} of ${ids.size} requirements`);\n    continue;\n  }\n  let total = 0;\n  let earned = 0;\n  let mustMissing = 0;\n  for (const r of requirements) {\n    const level = byId[r.id].match_level;\n    total += WEIGHT[r.importance];\n    earned += WEIGHT[r.importance] * EARN[level];\n    if (r.importance === 'Must' && level === 'Missing') mustMissing += 1;\n  }\n  const score = (100 * earned) / total;\n  samples.push({ byId, score, recommendation: recommend(score, mustMissing), strengths: out.strengths || [], projects: [...new Set(out.best_projects || [])].slice(0, 2) });\n}\nif (samples.length < 3) throw new Error(`Only ${samples.length} of ${asked.length} judgments were usable: ${problems.join('; ')}`);\n\n// ---------- per requirement: probability, majority level, and evidence from a sample that agrees\nconst combined = requirements.map((r) => {\n  const votes = samples.map((s) => s.byId[r.id]);\n  const n = (level) => votes.filter((v) => v.match_level === level).length;\n  const counts = { Met: n('Met'), Partial: n('Partial'), Missing: n('Missing') };\n  const top = Math.max(...Object.values(counts));\n  const leaders = Object.keys(counts).filter((k) => counts[k] === top);\n  const level = leaders.length === 1 ? leaders[0] : 'Partial';\n  const agree = votes.find((v) => v.match_level === level) || votes[0];\n  const { id, ...rest } = r;\n  return {\n    ...rest,\n    match_level: level,\n    match_probability: Math.round(((counts.Met + 0.5 * counts.Partial) / votes.length) * 100) / 100,\n    votes: counts,\n    evidence: agree.evidence,\n    experience_ids: agree.experience_ids,\n  };\n});\n\n// ---------- the score and the recommendation\nconst scores = samples.map((s) => s.score);\nconst mean = scores.reduce((a, b) => a + b, 0) / scores.length;\nconst tally = {};\nfor (const s of samples) tally[s.recommendation] = (tally[s.recommendation] || 0) + 1;\nconst order = ['Apply', 'Stretch', 'Skip'];\nconst best = Math.max(...Object.values(tally));\n// A tie between two recommendations goes to the one nearer the middle (Stretch), else the lower one\nconst tied = order.filter((r) => tally[r] === best);\nconst recommendation = tied.length === 1 ? tied[0] : tied.includes('Stretch') ? 'Stretch' : tied[tied.length - 1];\nconst closest = [...samples].sort((a, b) => Math.abs(a.score - mean) - Math.abs(b.score - mean))[0];\n\n// The strongest matches, for the reply: requirements most judges found Met, Must first, each with\n// its short proof (from the sample nearest the mean that gave one)\nconst idOf = Object.fromEntries(requirements.map((r) => [r.name, r.id]));\nconst strengths = combined\n  .filter((r) => r.match_level === 'Met')\n  .sort((x, y) => WEIGHT[y.importance] - WEIGHT[x.importance] || y.match_probability - x.match_probability)\n  .slice(0, 4)\n  .map((r) => ({\n    name: r.name,\n    proof: [closest, ...samples].flatMap((s) => s.strengths).find((s) => s.id === idOf[r.name])?.proof || '',\n  }));\n\n// How many judges chose each project for the CV; empty when the caller did not ask\nconst projectVotes = {};\nfor (const id of samples.flatMap((s) => s.projects)) projectVotes[id] = (projectVotes[id] || 0) + 1;\n\nconst settings = $('Settings').first().json;\nconst { posting } = settings;\n// The place from the posting's text, or from the source's own data when the text does not give one\n// that can be measured (WorkFinder keeps the city outside the text, 2026-12-10)\nconst work_mode = meta.work_mode && meta.work_mode !== 'Unknown' ? meta.work_mode : posting.work_mode || 'Unknown';\nconst places = [meta.location, posting.location].filter(Boolean);\nconst location = places.find((l) => locationFit(l, work_mode).km != null) || places[0] || '';\nconst place = locationFit(location, work_mode);\nreturn [{\n  json: {\n    job_title: posting.title || meta.job_title || 'Untitled role',\n    company: posting.company || meta.company || 'Unknown company',\n    position_level: meta.position_level,\n    role_field: meta.role_field || 'Other',\n    location,\n    work_mode,\n    distance_km: place.km,\n    location_factor: place.factor,\n    location_relevant: place.relevant,\n    location_note: place.note,\n    priority: Math.round(mean * place.factor),\n    requirements: combined,\n    logistics: (meta.logistics || []).map((r) => ({ ...r, match_level: null, match_probability: null })),\n    // Asked for, not scored (2026-12-09)\n    soft_skills: (meta.soft_skills || []).map((r) => ({ ...r, match_level: null, match_probability: null })),\n    strengths,\n    project_votes: projectVotes,\n    score: Math.round(mean),\n    score_low: Math.round(Math.min(...scores)),\n    score_high: Math.round(Math.max(...scores)),\n    recommendation,\n    agreement: `${best}/${samples.length}`,\n    borderline: best / samples.length <= 0.6,\n    must_missing: combined.filter((r) => r.importance === 'Must' && r.match_level === 'Missing').map((r) => r.name),\n    requirements_cached: Boolean(meta.cached),\n    text_hash: settings.text_hash,\n    samples_used: samples.length,\n    sample_problems: problems,\n    cost_usd: meta.extract_cost + judgeCost,\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2464,
+        0
+      ],
+      "id": "b6d79aa5-d151-5cdf-8ae3-b9963ec5b53e",
+      "name": "Combine samples"
+    },
+    {
+      "parameters": {
+        "content": "## 05 · Score posting\nCalled by `04 - tailor` and `07 - collect postings`.\nRequirements: saved with the posting when its text is unchanged, else one Sonnet extraction (no judging) → 5 Haiku calls judge every requirement on their own → code combines them: probability per requirement, score = mean of the 5 sample scores with their range, recommendation = majority of the samples.",
+        "height": 220,
+        "width": 520,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -420
+      ],
+      "id": "9bfddd79-6052-5d8a-b71b-dce98c0ea9c6",
+      "name": "Note"
+    }
+  ],
+  "connections": {
+    "Called to score": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run by hand": {
+      "main": [
+        [
+          {
+            "node": "Test input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Test input": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Find posting",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find posting": {
+      "main": [
+        [
+          {
+            "node": "Plan cache",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan cache": {
+      "main": [
+        [
+          {
+            "node": "Saved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Saved?": {
+      "main": [
+        [
+          {
+            "node": "Get saved requirements",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build extraction",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get saved requirements": {
+      "main": [
+        [
+          {
+            "node": "Saved requirements",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Saved requirements": {
+      "main": [
+        [
+          {
+            "node": "Build judge requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build extraction": {
+      "main": [
+        [
+          {
+            "node": "Ask Sonnet: extract",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Sonnet: extract": {
+      "main": [
+        [
+          {
+            "node": "Check extraction",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check extraction": {
+      "main": [
+        [
+          {
+            "node": "Build judge requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build judge requests": {
+      "main": [
+        [
+          {
+            "node": "Ask Haiku: judge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Haiku: judge": {
+      "main": [
+        [
+          {
+            "node": "Combine samples",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "errAlert90Notify"
+  },
+  "active": false,
+  "pinData": {},
+  "tags": []
+}

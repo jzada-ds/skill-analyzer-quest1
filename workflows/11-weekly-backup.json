@@ -1,0 +1,667 @@
+{
+  "id": "backup11Weekly01",
+  "name": "11 - weekly backup",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "f0a23c1b-950c-5fca-80b3-82a07bfcfbe3",
+      "name": "Run by hand"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 13 * * 0"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        200
+      ],
+      "id": "4b78aae4-0b8c-5165-9fb2-1fe7b2898c7c",
+      "name": "Every Sunday"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Settings for this workflow\nreturn [{ json: {\n  \"base_id\": \"YOUR_AIRTABLE_BASE_ID\",\n  \"user_id\": \"jonathan\",\n  \"model_sonnet\": \"claude-sonnet-5-5\",\n  \"model_haiku\": \"claude-haiku-5-5\",\n  \"folder_name\": \"Skill Analyzer - backups\",\n  \"file_prefix\": \"skill-analyzer-backup \",\n  \"mark\": \"skill-analyzer-backup\"\n} }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "6cd0461b-639f-5b98-b8e2-b5885a1c6bc2",
+      "name": "Settings"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/meta/bases/{{ $('Settings').first().json.base_id }}/tables",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        448,
+        0
+      ],
+      "id": "668d8223-ff5a-5189-b6e1-47a8d01ffd05",
+      "name": "Get tables",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// One item per table of the base\nconst tables = $input.first().json.tables || [];\nif (!tables.some((t) => t.name === 'Users')) throw new Error('Airtable did not return the list of tables: no backup was made, the old one is kept');\nreturn tables.map((t) => ({ json: { id: t.id, name: t.name, fields: t.fields.map((f) => ({ name: f.name, type: f.type })) } }));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ],
+      "id": "e1988fbb-ee86-58c4-9547-6b4f6878ab2f",
+      "name": "List tables"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{ $('Settings').first().json.base_id }}/{{ $json.id }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "offset",
+                    "value": "={{ $response.body.offset }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body.offset }}",
+              "limitPagesFetched": true,
+              "maxRequests": 50,
+              "requestInterval": 250
+            }
+          },
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 250
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        896,
+        0
+      ],
+      "id": "2dc1b109-5f36-5ba7-9ef7-69830766b15e",
+      "name": "Get rows",
+      "executeOnce": false,
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// All the pages of all the tables -> one JSON text. A backup with a missing table or a list that was cut\n// in the middle is worse than none (it would replace a good one), so either stops the run here.\nconst KEPT = 'no backup was made, the old one is kept';\nconst tables = $('List tables').all().map((i) => ({ ...i.json, records: [], complete: false }));\n\n// The tables are read one after the other, page after page: a page with no offset is the last of its table\nlet at = 0;\nfor (const { json } of $input.all()) {\n  const table = tables[at];\n  if (!table || !Array.isArray(json.records)) throw new Error(`A page came back without its rows: ${KEPT}`);\n  const names = new Set(table.fields.map((f) => f.name));\n  const stranger = json.records.flatMap((r) => Object.keys(r.fields)).find((f) => !names.has(f));\n  if (stranger) throw new Error(`Rows of another table (\"${stranger}\") came back for \"${table.name}\": ${KEPT}`);\n  table.records.push(...json.records);\n  if (!json.offset) {\n    table.complete = true;\n    at += 1;\n  }\n}\n\nfor (const t of tables) {\n  if (!t.complete) throw new Error(`Table \"${t.name}\" was not read to its end (${t.records.length} rows): ${KEPT}`);\n  if (new Set(t.records.map((r) => r.id)).size !== t.records.length) throw new Error(`Table \"${t.name}\" has the same row twice: ${KEPT}`);\n}\nif (!tables.find((t) => t.name === 'Users').records.length) throw new Error(`Users came back empty: ${KEPT}`);\n\nconst rows = Object.fromEntries(tables.map((t) => [t.name, t.records.length]));\nconst content = JSON.stringify({\n  made_at: $now.toISO(),\n  rows,\n  tables: tables.map(({ id, name, fields, records }) => ({ id, name, fields, records })),\n});\nconst name = `${$('Settings').first().json.file_prefix}${$now.toFormat('yyyy-MM-dd HH-mm')}.json`;\nreturn [{ json: { name, rows, content } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        0
+      ],
+      "id": "4479c14e-748d-5951-aee7-e8eb57d07329",
+      "name": "Build backup"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://www.googleapis.com/drive/v3/files",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "=name = '{{ $('Settings').first().json.folder_name }}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+            },
+            {
+              "name": "fields",
+              "value": "files(id,name)"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1344,
+        0
+      ],
+      "id": "b9e7d819-a8fc-5f98-a61f-55c41f08880c",
+      "name": "Find folder",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "tauAoQoOcjZJ56FI",
+          "name": "Google Drive - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Passes the folder on when it already exists\nconst found = ($input.first().json.files || [])[0];\nreturn found ? [{ json: { id: found.id } }] : [];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        -120
+      ],
+      "id": "7c6072fa-19e6-51ff-a228-ac009004ac09",
+      "name": "Folder exists"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Passes an item on only when the folder does not exist yet\nreturn ($input.first().json.files || []).length ? [] : [{ json: {} }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        120
+      ],
+      "id": "72855bba-22de-559b-bd27-5461f2f85276",
+      "name": "Folder missing"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://www.googleapis.com/drive/v3/files",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ name: $('Settings').first().json.folder_name, mimeType: 'application/vnd.google-apps.folder' }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1792,
+        120
+      ],
+      "id": "9ff78a34-bc88-519e-8e83-6a96f176899b",
+      "name": "Create folder",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "tauAoQoOcjZJ56FI",
+          "name": "Google Drive - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// One multipart request: the file's details (with this workflow's mark) and its content\nconst { name, content } = $('Build backup').first().json;\nconst boundary = `backup-${Date.now()}`;\nconst folder = $json.id;\nconst meta = { name, mimeType: 'application/json', parents: [folder], appProperties: { made_by: $('Settings').first().json.mark } };\nconst body = [\n  `--${boundary}`, 'Content-Type: application/json; charset=UTF-8', '', JSON.stringify(meta),\n  `--${boundary}`, 'Content-Type: application/json; charset=UTF-8', '', content,\n  `--${boundary}--`, '',\n].join('\\r\\n');\nreturn [{ json: { boundary, folder, body } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2016,
+        0
+      ],
+      "id": "af6a73d6-84b4-5585-abaf-0d386e9f12dd",
+      "name": "Build upload"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://www.googleapis.com/upload/drive/v3/files",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "uploadType",
+              "value": "multipart"
+            },
+            {
+              "name": "fields",
+              "value": "id,name"
+            }
+          ]
+        },
+        "options": {},
+        "sendBody": true,
+        "contentType": "raw",
+        "body": "={{ $json.body }}",
+        "rawContentType": "=multipart/related; boundary={{ $json.boundary }}"
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2240,
+        0
+      ],
+      "id": "1b7215c1-80ec-51f1-9ef7-d0f011c5da70",
+      "name": "Upload backup",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "tauAoQoOcjZJ56FI",
+          "name": "Google Drive - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://www.googleapis.com/drive/v3/files/{{ $json.id }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "alt",
+              "value": "media"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2464,
+        0
+      ],
+      "id": "320bca58-e83e-52c1-9115-a5544728709b",
+      "name": "Read it back",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "tauAoQoOcjZJ56FI",
+          "name": "Google Drive - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// The new file as Drive returns it must be exactly what was sent. Only then may the old backups go.\nconst sent = $('Build backup').first().json;\nconst back = $input.first().json.data;\nif (back !== sent.content) {\n  throw new Error(`The new backup \"${sent.name}\" is not complete on Drive (${String(back ?? '').length} of ${sent.content.length} characters): the old backups are kept`);\n}\nreturn [{ json: { id: $('Upload backup').first().json.id, name: sent.name, rows: sent.rows } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2688,
+        0
+      ],
+      "id": "011f017e-567c-5734-8772-5c3c37d3a804",
+      "name": "Check backup"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://www.googleapis.com/drive/v3/files",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "='{{ $('Build upload').first().json.folder }}' in parents and trashed = false and appProperties has { key='made_by' and value='{{ $('Settings').first().json.mark }}' }"
+            },
+            {
+              "name": "fields",
+              "value": "files(id,name,createdTime,appProperties)"
+            },
+            {
+              "name": "pageSize",
+              "value": "100"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2912,
+        0
+      ],
+      "id": "94fcda8f-3e49-5fec-a9f8-2adaa8282fcf",
+      "name": "List backups",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "tauAoQoOcjZJ56FI",
+          "name": "Google Drive - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// The backups to move to Drive's trash: files this workflow made (its mark, its name), older than the new one\nconst { file_prefix, mark } = $('Settings').first().json;\nconst fresh = $('Check backup').first().json;\nconst files = $input.first().json.files || [];\nconst now = files.find((f) => f.id === fresh.id);\nif (!now) return []; // the new file is not in the list: delete nothing\nreturn files\n  .filter((f) => f.id !== fresh.id && f.createdTime < now.createdTime)\n  .filter((f) => f.appProperties?.made_by === mark && f.name.startsWith(file_prefix) && f.name.endsWith('.json'))\n  .map((f) => ({ json: { id: f.id, name: f.name } }));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3136,
+        0
+      ],
+      "id": "75ac232c-4906-5288-960f-5a9369f8759e",
+      "name": "Old backups"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://www.googleapis.com/drive/v3/files/{{ $json.id }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ trashed: true }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        3360,
+        0
+      ],
+      "id": "a5cc241a-092b-58a4-8dcc-0e8837eb0d93",
+      "name": "Move to trash",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "tauAoQoOcjZJ56FI",
+          "name": "Google Drive - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "content": "## 11 · Weekly backup\nEvery Sunday at 13:00: all Airtable tables → one JSON file in a private Drive folder → the file is read back and compared → only then the older backups go to Drive's trash (30 days).\nA table that was not read in full, or a file that is not complete → the run stops, the old backups stay, and `90 - error alert` tells me.",
+        "height": 180,
+        "width": 1400,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -420
+      ],
+      "id": "cead4f4f-3dea-56ac-b3e7-ab9b9a2e22a8",
+      "name": "Note"
+    }
+  ],
+  "connections": {
+    "Run by hand": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every Sunday": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Get tables",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get tables": {
+      "main": [
+        [
+          {
+            "node": "List tables",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List tables": {
+      "main": [
+        [
+          {
+            "node": "Get rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get rows": {
+      "main": [
+        [
+          {
+            "node": "Build backup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build backup": {
+      "main": [
+        [
+          {
+            "node": "Find folder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find folder": {
+      "main": [
+        [
+          {
+            "node": "Folder exists",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Folder missing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Folder exists": {
+      "main": [
+        [
+          {
+            "node": "Build upload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Folder missing": {
+      "main": [
+        [
+          {
+            "node": "Create folder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create folder": {
+      "main": [
+        [
+          {
+            "node": "Build upload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build upload": {
+      "main": [
+        [
+          {
+            "node": "Upload backup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload backup": {
+      "main": [
+        [
+          {
+            "node": "Read it back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read it back": {
+      "main": [
+        [
+          {
+            "node": "Check backup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check backup": {
+      "main": [
+        [
+          {
+            "node": "List backups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List backups": {
+      "main": [
+        [
+          {
+            "node": "Old backups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Old backups": {
+      "main": [
+        [
+          {
+            "node": "Move to trash",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "timezone": "Asia/Jerusalem",
+    "errorWorkflow": "errAlert90Notify"
+  },
+  "active": false,
+  "pinData": {},
+  "tags": []
+}

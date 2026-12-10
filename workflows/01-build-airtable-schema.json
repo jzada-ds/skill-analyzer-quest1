@@ -1,0 +1,574 @@
+[
+  {
+    "id": "azbsjH8yhp9BYrt0",
+    "name": "01 - build airtable schema",
+    "nodes": [
+      {
+        "parameters": {},
+        "type": "n8n-nodes-base.manualTrigger",
+        "typeVersion": 1,
+        "position": [
+          0,
+          0
+        ],
+        "id": "73d02273-dbd1-423a-bbfc-3bb8f54fd67d",
+        "name": "When clicking ‘Execute workflow’"
+      },
+      {
+        "parameters": {
+          "assignments": {
+            "assignments": [
+              {
+                "id": "513f966e-28db-43d3-a062-493e98f2591b",
+                "name": "base_id",
+                "value": "YOUR_AIRTABLE_BASE_ID",
+                "type": "string"
+              }
+            ]
+          },
+          "options": {}
+        },
+        "type": "n8n-nodes-base.set",
+        "typeVersion": 3.5,
+        "position": [
+          224,
+          0
+        ],
+        "id": "685e9f3a-b262-40fb-b510-d30b543a2660",
+        "name": "Settings"
+      },
+      {
+        "parameters": {
+          "jsCode": "// Declares every table and its plain fields, then compares with what\n// already exists in Airtable. Output = one item per missing piece:\n// a whole table, or one field that an existing table is missing.\n// Link fields and computed fields come later, because they need\n// IDs that exist only after the tables are created.\n// The API cannot add a choice to an existing select field: in an existing base,\n// a new choice appears when a workflow writes it with typecast: true.\n\n// Helpers: each returns one field in the shape Airtable's API expects\nconst text = (name) => ({ name, type: 'singleLineText' });\nconst longText = (name) => ({ name, type: 'multilineText' });\nconst url = (name) => ({ name, type: 'url' });\nconst date = (name) => ({ name, type: 'date', options: { dateFormat: { name: 'iso' } } });\nconst number = (name) => ({ name, type: 'number', options: { precision: 0 } });\nconst decimal = (name) => ({ name, type: 'number', options: { precision: 2 } });\nconst checkbox = (name) => ({ name, type: 'checkbox', options: { icon: 'check', color: 'greenBright' } });\nconst select = (name, choices) => ({ name, type: 'singleSelect', options: { choices: choices.map((c) => ({ name: c })) } });\nconst multiSelect = (name, choices) => ({ name, type: 'multipleSelects', options: { choices: choices.map((c) => ({ name: c })) } });\n\n// The first field of every table becomes its primary field\nconst tables = [\n  {\n    name: 'Users',\n    description: 'One row = one person using the system',\n    fields: [\n      text('user_id'),\n      text('full_name'),\n      text('cv_doc_id'),\n      text('github_username'),\n      url('website_url'),\n      longText('target_roles'),\n      longText('search_keywords'),\n      select('seniority', ['Student', 'Junior']),\n      text('telegram_chat_id'),\n      // What the sources looked like at the last profile build (02 rebuilds only when it changes)\n      text('sources_hash'),\n    ],\n  },\n  {\n    name: 'Experience',\n    description: 'One row = one thing I did: project, job, military, education, activity',\n    fields: [\n      text('title'),\n      select('type', ['Project', 'Job', 'Military', 'Education', 'Activity', 'Listed only']),\n      multiSelect('appears_in', ['CV', 'GitHub', 'Website', 'Manual']),\n      url('url'),\n      longText('summary'),\n      longText('achievements'),\n      // How a project that is not on CV - master is written on a tailored CV (heading, then \"* \" bullets).\n      // /tailor uses it only after I tick cv_approved\n      longText('cv_text'),\n      checkbox('cv_approved'),\n    ],\n  },\n  {\n    name: 'Skills',\n    description: 'One row = one skill of one user, under its canonical name',\n    fields: [\n      text('skill_name'),\n      longText('aliases'),\n      select('category', ['Language', 'Framework', 'Tool', 'Database', 'Cloud', 'Method', 'Domain', 'Soft skill', 'Spoken language']),\n      select('learning_status', ['To learn', 'In progress', 'Done']),\n      longText('learning_topics'),\n      longText('mini_project'),\n      longText('resources'),\n    ],\n  },\n  {\n    name: 'Job Postings',\n    description: 'One row = one job posting, after removing duplicates',\n    fields: [\n      text('posting_name'),\n      text('job_title'),\n      text('company'),\n      url('url'),\n      text('unique_key'),\n      longText('full_text'),\n      multiSelect('sources', ['Greenhouse', 'Lever', 'Gmail', 'Telegram']),\n      date('first_seen'),\n      date('analyzed_at'),\n      number('match_score'),\n      select('recommendation', ['Apply', 'Stretch', 'Skip']),\n      number('score_low'),\n      number('score_high'),\n      text('agreement'),\n      select('position_level', ['Student', 'Intern', 'Junior', 'Mid+']),\n      text('text_hash'),\n      date('suggested_at'),\n      // The role's field, where the job is, and how far from home (priority = score x distance factor)\n      select('role_field', ['Data & analytics', 'Software development', 'QA & automation', 'Information systems & IT', 'Hardware & electronics', 'Business & operations', 'Other']),\n      text('location'),\n      select('work_mode', ['On-site', 'Hybrid', 'Remote', 'Unknown']),\n      number('distance_km'),\n      number('priority'),\n    ],\n  },\n  {\n    name: 'Job Requirements',\n    description: 'One row = one skill that one job posting requires',\n    fields: [\n      text('requirement_name'),\n      select('importance', ['Must', 'Nice to have']),\n      text('wording_in_posting'),\n      select('match_level', ['Met', 'Partial', 'Missing']),\n      select('kind', ['Skill', 'Experience', 'Education', 'Language', 'Other']),\n      decimal('match_probability'),\n    ],\n  },\n  {\n    name: 'Tailored CVs',\n    description: 'One row = one /tailor run',\n    fields: [\n      text('cv_name'),\n      number('version'),\n      number('match_score'),\n      url('doc_url'),\n      url('pdf_url'),\n      longText('change_notes'),\n      longText('bullet_sources'),\n      date('sent_at'),\n    ],\n  },\n  {\n    name: 'Target Companies',\n    description: 'One row = one company scanned every week',\n    fields: [\n      text('company_name'),\n      select('job_board', ['Greenhouse', 'Lever']),\n      text('board_slug'),\n      checkbox('active'),\n      select('added_by', ['Suggested', 'Me']),\n      longText('reason'),\n      date('last_checked'),\n    ],\n  },\n  {\n    name: 'Job Sites',\n    description: 'One row = one site that lists jobs of many companies, scanned with Target Companies',\n    fields: [\n      text('site_name'),\n      longText('search_urls'),\n      select('site_type', ['Getro', 'Page']),\n      checkbox('active'),\n      select('added_by', ['Claude', 'Me']),\n      longText('notes'),\n      date('last_checked'),\n    ],\n  },\n  {\n    name: 'Weekly Skill Demand',\n    description: 'One row = one skill in one week (a snapshot, never recalculated)',\n    fields: [\n      text('demand_name'),\n      date('week_start'),\n      number('postings_count'),\n      number('must_count'),\n      number('rank'),\n      // Postings in the last 7 days, and the age-weighted demand the rank is based on\n      number('postings_7d'),\n      decimal('demand_score'),\n    ],\n  },\n  {\n    name: 'Weekly Reports',\n    description: 'One row = one weekly report that was sent',\n    fields: [\n      text('report_name'),\n      date('week_start'),\n      longText('weekly_task'),\n      checkbox('task_done'),\n      longText('report_text'),\n      date('sent_at'),\n    ],\n  },\n];\n\n// Compare with what exists, so running this again is safe:\n// a missing table is created whole, an existing table gets only its missing fields\nconst existing = Object.fromEntries($input.first().json.tables.map((t) => [t.name, t]));\nconst items = [];\nfor (const table of tables) {\n  const current = existing[table.name];\n  if (!current) {\n    items.push({ action: 'create table', table: table.name, path: 'tables', body: table });\n    continue;\n  }\n  const have = new Set(current.fields.map((f) => f.name));\n  for (const field of table.fields) {\n    if (!have.has(field.name)) {\n      items.push({ action: 'add field', table: table.name, field: field.name, path: `tables/${current.id}/fields`, body: field });\n    }\n  }\n}\n\n// n8n expects a list of items, each wrapped in { json: ... }\nreturn items.map((json) => ({ json }));\n"
+        },
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          672,
+          0
+        ],
+        "id": "5fe3541e-a254-4839-b8a7-9c815a4e5a3a",
+        "name": "Plan tables and fields"
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "=https://api.airtable.com/v0/meta/bases/{{ $('Settings').first().json.base_id }}/{{ $json.path }}",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "airtableTokenApi",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify($json.body) }}",
+          "options": {
+            "batching": {
+              "batch": {
+                "batchSize": 1,
+                "batchInterval": 300
+              }
+            }
+          }
+        },
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          896,
+          0
+        ],
+        "id": "e15e9a10-c5bc-4c72-8b23-f0d7c067ebbd",
+        "name": "Create tables and fields",
+        "credentials": {
+          "airtableTokenApi": {
+            "id": "ABBZJTm3KUdWB65B",
+            "name": "Airtable - skill-analyzer"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "// Builds the list of link fields that still need to be created.\n// It reads the current structure of the base first, so running it\n// again is safe: links that already exist are skipped (idempotent).\n\nconst tables = $input.first().json.tables;\n\n// Map table name -> { id, names of the fields it already has }\nconst byName = {};\nfor (const t of tables) {\n  byName[t.name] = { id: t.id, fieldNames: t.fields.map((f) => f.name) };\n}\n\n// [table, field name, linked table, name for the reverse field]\nconst links = [\n  ['Experience', 'user', 'Users', 'experience'],\n  ['Skills', 'user', 'Users', 'skills'],\n  ['Job Postings', 'user', 'Users', 'job_postings'],\n  ['Target Companies', 'user', 'Users', 'target_companies'],\n  ['Weekly Reports', 'user', 'Users', 'weekly_reports'],\n  ['Weekly Skill Demand', 'user', 'Users', 'weekly_demand'],\n  ['Experience', 'skills_used', 'Skills', 'proven_by'],\n  ['Job Requirements', 'job_posting', 'Job Postings', 'requirements'],\n  ['Job Requirements', 'skill', 'Skills', 'requirements'],\n  ['Tailored CVs', 'job_posting', 'Job Postings', 'tailored_cvs'],\n  ['Tailored CVs', 'highlighted_experience', 'Experience', 'highlighted_in_cvs'],\n  ['Weekly Skill Demand', 'skill', 'Skills', 'weekly_demand'],\n];\n\n// Keep only links whose field does not exist yet in its table\nconst missing = links.filter(([table, field]) => !byName[table]?.fieldNames.includes(field));\n\nreturn missing.map(([table, field, linkedTable, reverseName]) => {\n  // Fail loudly if a table name has a typo, instead of sending a broken request\n  if (!byName[table] || !byName[linkedTable]) {\n    throw new Error(`Missing table \"${table}\" or \"${linkedTable}\"`);\n  }\n  return {\n    json: {\n      table,\n      linked_table: linkedTable,\n      table_id: byName[table].id,\n      reverse_name: reverseName,\n      body: {\n        name: field,\n        type: 'multipleRecordLinks',\n        options: { linkedTableId: byName[linkedTable].id },\n      },\n    },\n  };\n});"
+        },
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          672,
+          208
+        ],
+        "id": "79ad2de6-6b63-497f-bfd5-f72774bb839b",
+        "name": "Plan links"
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "=https://api.airtable.com/v0/meta/bases/{{ $('Settings').first().json.base_id }}/tables/{{ $json.table_id }}/fields",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "airtableTokenApi",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify($json.body) }}",
+          "options": {
+            "batching": {
+              "batch": {
+                "batchSize": 1,
+                "batchInterval": 300
+              }
+            }
+          }
+        },
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          896,
+          208
+        ],
+        "id": "d8979e66-ee81-4bfc-8708-be871df90066",
+        "name": "Create links",
+        "credentials": {
+          "airtableTokenApi": {
+            "id": "ABBZJTm3KUdWB65B",
+            "name": "Airtable - skill-analyzer"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "url": "=https://api.airtable.com/v0/meta/bases/{{ $('Settings').first().json.base_id }}/tables",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "airtableTokenApi",
+          "options": {}
+        },
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          448,
+          208
+        ],
+        "id": "70944530-b897-40a7-99ea-c25af3df9240",
+        "name": "Read schema for links",
+        "credentials": {
+          "airtableTokenApi": {
+            "id": "ABBZJTm3KUdWB65B",
+            "name": "Airtable - skill-analyzer"
+          }
+        },
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000
+      },
+      {
+        "parameters": {
+          "url": "=https://api.airtable.com/v0/meta/bases/{{ $('Settings').first().json.base_id }}/tables",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "airtableTokenApi",
+          "options": {}
+        },
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          448,
+          416
+        ],
+        "id": "498711a1-5608-4cd4-9c95-1b8e6a639afb",
+        "name": "Read schema for renames",
+        "credentials": {
+          "airtableTokenApi": {
+            "id": "ABBZJTm3KUdWB65B",
+            "name": "Airtable - skill-analyzer"
+          }
+        },
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000
+      },
+      {
+        "parameters": {
+          "jsCode": "// Builds the list of reverse link fields to rename.\n// For every link field we created, Airtable added a reverse field in the\n// other table with an automatic name. We find it by its ID and give it\n// the name we chose. Fields that already have that name are skipped,\n// so running this again is safe.\n\nconst tables = $input.first().json.tables;\n\n// Field ID -> where it lives and what it is called now\nconst fieldsById = {};\nfor (const t of tables) {\n  for (const f of t.fields) {\n    fieldsById[f.id] = { tableId: t.id, tableName: t.name, name: f.name };\n  }\n}\n\n// Table name -> table (with its fields)\nconst tablesByName = Object.fromEntries(tables.map((t) => [t.name, t]));\n\n// [table, link field, name we want for its reverse field]\nconst links = [\n  ['Experience', 'user', 'experience'],\n  ['Skills', 'user', 'skills'],\n  ['Job Postings', 'user', 'job_postings'],\n  ['Target Companies', 'user', 'target_companies'],\n  ['Weekly Reports', 'user', 'weekly_reports'],\n  ['Experience', 'skills_used', 'proven_by'],\n  ['Job Requirements', 'job_posting', 'requirements'],\n  ['Job Requirements', 'skill', 'requirements'],\n  ['Tailored CVs', 'job_posting', 'tailored_cvs'],\n  ['Tailored CVs', 'highlighted_experience', 'highlighted_in_cvs'],\n  ['Weekly Skill Demand', 'skill', 'weekly_demand'],\n  ['Weekly Skill Demand', 'user', 'weekly_demand'],\n];\n\nconst renames = [];\nfor (const [table, field, reverseName] of links) {\n  const link = tablesByName[table]?.fields.find((f) => f.name === field);\n  if (!link) {\n    throw new Error(`Link field \"${table}.${field}\" not found. Run Create links first.`);\n  }\n\n  const reverseId = link.options?.inverseLinkFieldId;\n  if (!reverseId) {\n    throw new Error(`\"${table}.${field}\" has no reverse field in the other table`);\n  }\n\n  const reverse = fieldsById[reverseId];\n  if (reverse.name === reverseName) continue; // already renamed\n\n  renames.push({\n    json: {\n      table: reverse.tableName,\n      old_name: reverse.name,\n      table_id: reverse.tableId,\n      field_id: reverseId,\n      body: { name: reverseName },\n    },\n  });\n}\n\nreturn renames;\n"
+        },
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          672,
+          416
+        ],
+        "id": "3c0a506e-6555-410c-97d7-f3f5b8f70c73",
+        "name": "Plan renames"
+      },
+      {
+        "parameters": {
+          "method": "PATCH",
+          "url": "=https://api.airtable.com/v0/meta/bases/{{ $('Settings').first().json.base_id }}/tables/{{ $json.table_id }}/fields/{{ $json.field_id }}",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "airtableTokenApi",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify($json.body) }}",
+          "options": {
+            "batching": {
+              "batch": {
+                "batchSize": 1,
+                "batchInterval": 300
+              }
+            }
+          }
+        },
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          896,
+          416
+        ],
+        "id": "b3f1c842-b1d5-4108-a84b-19584a7fc752",
+        "name": "Rename fields",
+        "credentials": {
+          "airtableTokenApi": {
+            "id": "ABBZJTm3KUdWB65B",
+            "name": "Airtable - skill-analyzer"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "url": "=https://api.airtable.com/v0/meta/bases/{{ $('Settings').first().json.base_id }}/tables",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "airtableTokenApi",
+          "options": {}
+        },
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          448,
+          624
+        ],
+        "id": "2bead6b8-cf36-4d0d-bfba-ed006eb1c4c4",
+        "name": "Read schema for computed",
+        "credentials": {
+          "airtableTokenApi": {
+            "id": "ABBZJTm3KUdWB65B",
+            "name": "Airtable - skill-analyzer"
+          }
+        },
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000
+      },
+      {
+        "parameters": {
+          "jsCode": "// Builds the list of computed fields that still need to be created:\n// two counts, a rollup and a created-time field. Counts and rollups need\n// the IDs of link fields, so this branch runs after the links exist.\n// The formula is created in the next branch, because it reads these fields.\n// Fields that already exist are skipped, so running this again is safe.\n\nconst tables = $input.first().json.tables;\nconst tablesByName = Object.fromEntries(tables.map((t) => [t.name, t]));\n\n// Find a field's ID by table and field name, or stop with a clear error\nfunction fieldId(table, field) {\n  const found = tablesByName[table]?.fields.find((f) => f.name === field);\n  if (!found) {\n    throw new Error(`Field \"${table}.${field}\" not found. Run the earlier branches first.`);\n  }\n  return found.id;\n}\n\nconst computed = [\n  {\n    // How many Experience items prove this skill\n    table: 'Skills',\n    body: {\n      name: 'evidence_count',\n      type: 'count',\n      options: { recordLinkFieldId: fieldId('Skills', 'proven_by') },\n    },\n  },\n  {\n    // Where that evidence appears, e.g. \"CV, GitHub, GitHub\"\n    table: 'Skills',\n    body: {\n      name: 'evidence_sources',\n      type: 'rollup',\n      options: {\n        recordLinkFieldId: fieldId('Skills', 'proven_by'),\n        fieldIdInLinkedTable: fieldId('Experience', 'appears_in'),\n        formula: 'ARRAYJOIN(values, \", \")',\n      },\n    },\n  },\n  {\n    // In how many job postings this skill is required\n    table: 'Skills',\n    body: {\n      name: 'demand_count',\n      type: 'count',\n      options: { recordLinkFieldId: fieldId('Skills', 'requirements') },\n    },\n  },\n  {\n    // When this tailored CV was created, filled in by Airtable\n    table: 'Tailored CVs',\n    body: { name: 'created', type: 'createdTime' },\n  },\n];\n\nconst missing = computed.filter(\n  (c) => !tablesByName[c.table].fields.some((f) => f.name === c.body.name),\n);\n\nreturn missing.map((c) => ({\n  json: { table: c.table, table_id: tablesByName[c.table].id, body: c.body },\n}));\n"
+        },
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          672,
+          624
+        ],
+        "id": "a0be478c-12fc-44b3-ad1a-ca62f28eda8b",
+        "name": "Plan computed"
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "=https://api.airtable.com/v0/meta/bases/{{ $('Settings').first().json.base_id }}/tables/{{ $json.table_id }}/fields",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "airtableTokenApi",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify($json.body) }}",
+          "options": {
+            "batching": {
+              "batch": {
+                "batchSize": 1,
+                "batchInterval": 300
+              }
+            }
+          }
+        },
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          896,
+          624
+        ],
+        "id": "399a3fdf-a082-435b-9f18-0257070047a2",
+        "name": "Create computed fields",
+        "credentials": {
+          "airtableTokenApi": {
+            "id": "ABBZJTm3KUdWB65B",
+            "name": "Airtable - skill-analyzer"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "url": "=https://api.airtable.com/v0/meta/bases/{{ $('Settings').first().json.base_id }}/tables",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "airtableTokenApi",
+          "options": {}
+        },
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          448,
+          832
+        ],
+        "id": "329c66c6-7442-497e-94f5-ed47e8ddd62d",
+        "name": "Read schema for formula",
+        "credentials": {
+          "airtableTokenApi": {
+            "id": "ABBZJTm3KUdWB65B",
+            "name": "Airtable - skill-analyzer"
+          }
+        },
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000
+      },
+      {
+        "parameters": {
+          "jsCode": "// Builds the profile_status formula on Skills, if it does not exist yet.\n// It reads evidence_count and evidence_sources, which the previous branch\n// creates, so this branch has to run last.\n\nconst tables = $input.first().json.tables;\nconst skills = tables.find((t) => t.name === 'Skills');\nif (!skills) throw new Error('Table \"Skills\" not found');\n\nconst has = (name) => skills.fields.some((f) => f.name === name);\n\nfor (const needed of ['evidence_count', 'evidence_sources']) {\n  if (!has(needed)) {\n    throw new Error(`Skills.${needed} not found. Run the computed fields branch first.`);\n  }\n}\n\n// Already created: nothing to do\nif (has('profile_status')) return [];\n\n// No evidence -> Gap; evidence that appears in the CV -> In CV;\n// evidence only outside the CV (GitHub, website) -> Hidden strength\nconst formula =\n  'IF({evidence_count} = 0, \"Gap\", ' +\n  'IF(FIND(\"CV\", {evidence_sources}), \"In CV\", \"Hidden strength\"))';\n\nreturn [\n  {\n    json: {\n      table: 'Skills',\n      table_id: skills.id,\n      body: { name: 'profile_status', type: 'formula', options: { formula } },\n    },\n  },\n];\n"
+        },
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          672,
+          832
+        ],
+        "id": "ae5a0641-9298-4af6-87af-5e185cf33157",
+        "name": "Plan formula"
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "=https://api.airtable.com/v0/meta/bases/{{ $('Settings').first().json.base_id }}/tables/{{ $json.table_id }}/fields",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "airtableTokenApi",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify($json.body) }}",
+          "options": {
+            "batching": {
+              "batch": {
+                "batchSize": 1,
+                "batchInterval": 300
+              }
+            }
+          }
+        },
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          896,
+          832
+        ],
+        "id": "e084be5a-e5f1-405b-b278-91c2059576e3",
+        "name": "Create formula",
+        "credentials": {
+          "airtableTokenApi": {
+            "id": "ABBZJTm3KUdWB65B",
+            "name": "Airtable - skill-analyzer"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "url": "=https://api.airtable.com/v0/meta/bases/{{ $('Settings').first().json.base_id }}/tables",
+          "authentication": "predefinedCredentialType",
+          "nodeCredentialType": "airtableTokenApi",
+          "options": {}
+        },
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          448,
+          0
+        ],
+        "id": "2399f5b2-91cb-4e97-acfb-a29403306efe",
+        "name": "Read schema for tables",
+        "credentials": {
+          "airtableTokenApi": {
+            "id": "ABBZJTm3KUdWB65B",
+            "name": "Airtable - skill-analyzer"
+          }
+        },
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 2000
+      },
+      {
+        "parameters": {
+          "content": "## 01 · Build the Airtable schema\nRun by hand. Reads the base, then creates only the tables, fields, links and computed fields that are missing, so it is safe to run again after a change.",
+          "height": 140,
+          "width": 1000,
+          "color": 7
+        },
+        "type": "n8n-nodes-base.stickyNote",
+        "typeVersion": 1,
+        "position": [
+          -80,
+          -240
+        ],
+        "id": "5f0c8a52-0a51-5d0e-9a55-01a1b2c3d401",
+        "name": "Note"
+      }
+    ],
+    "connections": {
+      "When clicking ‘Execute workflow’": {
+        "main": [
+          [
+            {
+              "node": "Settings",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Settings": {
+        "main": [
+          [
+            {
+              "node": "Read schema for tables",
+              "type": "main",
+              "index": 0
+            },
+            {
+              "node": "Read schema for links",
+              "type": "main",
+              "index": 0
+            },
+            {
+              "node": "Read schema for renames",
+              "type": "main",
+              "index": 0
+            },
+            {
+              "node": "Read schema for computed",
+              "type": "main",
+              "index": 0
+            },
+            {
+              "node": "Read schema for formula",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Read schema for tables": {
+        "main": [
+          [
+            {
+              "node": "Plan tables and fields",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Read schema for links": {
+        "main": [
+          [
+            {
+              "node": "Plan links",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Plan links": {
+        "main": [
+          [
+            {
+              "node": "Create links",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Read schema for renames": {
+        "main": [
+          [
+            {
+              "node": "Plan renames",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Plan renames": {
+        "main": [
+          [
+            {
+              "node": "Rename fields",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Read schema for computed": {
+        "main": [
+          [
+            {
+              "node": "Plan computed",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Plan computed": {
+        "main": [
+          [
+            {
+              "node": "Create computed fields",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Read schema for formula": {
+        "main": [
+          [
+            {
+              "node": "Plan formula",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Plan formula": {
+        "main": [
+          [
+            {
+              "node": "Create formula",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Plan tables and fields": {
+        "main": [
+          [
+            {
+              "node": "Create tables and fields",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1",
+      "binaryMode": "separate"
+    },
+    "active": false,
+    "pinData": {},
+    "tags": []
+  }
+]

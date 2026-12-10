@@ -1,0 +1,16 @@
+# Secrets
+.env
+secrets/
+*.pem
+*.key
+
+# Personal data (CV files stay out of the repo)
+private/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Files of the browser tool used for the screenshots
+.playwright-mcp/

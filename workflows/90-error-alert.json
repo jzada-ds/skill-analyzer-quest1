@@ -1,0 +1,181 @@
+{
+  "id": "errAlert90Notify",
+  "name": "90 - error alert",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "2b039574-85aa-53f0-b0e2-427f5446b975",
+      "name": "A workflow failed"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c5c301f4-dd6e-5a6e-bc19-24a0b054384d",
+              "name": "base_id",
+              "value": "YOUR_AIRTABLE_BASE_ID",
+              "type": "string"
+            },
+            {
+              "id": "c30b4066-e48b-5712-8d80-67019abfc7b4",
+              "name": "user_id",
+              "value": "jonathan",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        224,
+        0
+      ],
+      "id": "901c12fa-b549-52bc-a2bd-17b7538c779a",
+      "name": "Settings"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{ $('Settings').first().json.base_id }}/Users",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        448,
+        0
+      ],
+      "id": "e08ada3c-218b-58b9-897e-b323fa86ff17",
+      "name": "Get user",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// The message: which workflow, which node, what went wrong\nconst { user_id } = $('Settings').first().json;\nconst row = ($input.first().json.records || []).find((r) => r.fields.user_id === user_id);\nconst chat = String(row?.fields.telegram_chat_id || '').trim();\nif (!chat) throw new Error('No telegram_chat_id to send the alert to');\nconst e = $('A workflow failed').first().json;\nconst step = e.execution?.lastNodeExecuted || e.trigger?.error?.node?.name || 'unknown';\n\n// The bot asks Telegram for messages every minute. A failure before a message arrived needs no alert: the\n// next minute tries again, and Telegram keeps messages for 24 hours. After one arrived, I must know.\nconst AFTER_A_MESSAGE = ['Confirm updates', 'Get user', 'Route', 'Send reply', 'Tailor jobs', 'Start tailor', 'Add jobs', 'Start add'];\nif (e.workflow?.id === 'tgBot03PollRoute' && !AFTER_A_MESSAGE.includes(step)) return [];\n\n// An address in an error can hold the bot's token: never repeat it\nconst safe = (s) => String(s ?? '').replace(/\\d{6,}:[\\w-]{20,}/g, '<token>');\n// Sent as HTML: Telegram's default Markdown would mangle \"_\" and \"*\" in error messages\nconst esc = (s) => safe(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst text = [\n  `Something failed in \"${esc(e.workflow?.name || 'a workflow')}\".`,\n  `Step: ${esc(step)}`,\n  `Error: ${esc(safe(e.execution?.error?.message || e.trigger?.error?.message || 'unknown').slice(0, 1500))}`,\n  '',\n  ['tgBot03PollRoute', 'tailor04FlowB001', 'scorePosting05AB', 'addCompany09Bot1'].includes(e.workflow?.id)\n    ? 'You can send the command again.'\n    : 'Run it by hand in n8n, or wait for its next scheduled run.',\n].join('\\n');\nreturn [{ json: { chat_id: chat, text } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ],
+      "id": "81df8a65-1166-53f6-8f4b-3ab7bdce7f79",
+      "name": "Build alert"
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        896,
+        0
+      ],
+      "id": "c7de89e4-0246-5295-909c-d0b00509c556",
+      "name": "Send alert",
+      "credentials": {
+        "telegramApi": {
+          "id": "JRUSc8S1S2c7RzW2",
+          "name": "Telegram - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "content": "## 90 · Error alert\nThe error workflow of 02-11: a Telegram message with the workflow, the step and the error. The bot (03) alerts only after a message arrived. Anything that looks like a bot token is masked.",
+        "height": 160,
+        "width": 1120,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -240
+      ],
+      "id": "0f98a64b-f48d-52ce-a320-7bd4a6bd99c4",
+      "name": "Note"
+    }
+  ],
+  "connections": {
+    "A workflow failed": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Get user",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get user": {
+      "main": [
+        [
+          {
+            "node": "Build alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build alert": {
+      "main": [
+        [
+          {
+            "node": "Send alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false,
+  "pinData": {},
+  "tags": []
+}

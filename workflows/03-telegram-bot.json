@@ -1,0 +1,522 @@
+{
+  "id": "tgBot03PollRoute",
+  "name": "03 - telegram bot",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "df778862-bd75-5853-b926-c7e02edc469f",
+      "name": "Every minute"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "id": "4c91d554-ce37-54f3-9fd6-25cae0d46cd2",
+      "name": "Run by hand"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "fa046749-d351-515a-90e6-b9ba2038470d",
+              "name": "base_id",
+              "value": "YOUR_AIRTABLE_BASE_ID",
+              "type": "string"
+            },
+            {
+              "id": "9264a384-2dab-521a-a0d7-34ddb0a74eca",
+              "name": "user_id",
+              "value": "jonathan",
+              "type": "string"
+            },
+            {
+              "id": "43ee0540-2b61-5628-9a8f-b808ed0a7f02",
+              "name": "started_at",
+              "value": "={{ $now.toMillis() }}",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        224,
+        0
+      ],
+      "id": "078da267-8e47-59b1-9b5b-d0475f1e1b40",
+      "name": "Settings"
+    },
+    {
+      "parameters": {
+        "fileSelector": "/home/node/.n8n-files/secrets/telegram_bot_token",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        448,
+        0
+      ],
+      "id": "5c914807-3615-53fb-8d04-dd8769c426fd",
+      "name": "Read token file"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        672,
+        0
+      ],
+      "id": "a9732cf8-23d4-5d94-b348-c7163fecb4c7",
+      "name": "Token as text"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Keeps this run polling until about 55 s after it started, also after a reply,\n// so a message never waits for the next minute. Stopping at 55 s means the next run\n// (every minute) never overlaps this one: Telegram rejects two polls at once.\nconst elapsed = (Date.now() - $('Settings').first().json.started_at) / 1000;\nconst left = Math.floor(55 - elapsed);\nif (left < 2) return [];\nreturn [{ json: { timeout: left } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        0
+      ],
+      "id": "fca7f31e-a70a-5545-926c-62b33ecc9c8d",
+      "name": "Time left"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.telegram.org/bot{{ $('Token as text').first().json.data }}/getUpdates",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "timeout",
+              "value": "={{ $json.timeout }}"
+            },
+            {
+              "name": "allowed_updates",
+              "value": "[\"message\"]"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1120,
+        0
+      ],
+      "id": "24d23eb3-97e2-5d4c-b03a-a27d81fdd671",
+      "name": "Get updates",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Stops the run here when no message arrived (the usual case).\n// Otherwise: the offset that tells Telegram these updates were handled, and the messages.\nconst updates = $input.first().json.result || [];\nif (!updates.length) return [];\nreturn [{\n  json: {\n    offset: Math.max(...updates.map((u) => u.update_id)) + 1,\n    messages: updates\n      .filter((u) => u.message)\n      .map((u) => ({ chat_id: u.message.chat.id, text: u.message.text || '' })),\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        0
+      ],
+      "id": "ca17cfa0-021a-5d80-bb8e-fb0fa2843fd4",
+      "name": "New updates"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.telegram.org/bot{{ $('Token as text').first().json.data }}/getUpdates",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "offset",
+              "value": "={{ $json.offset }}"
+            },
+            {
+              "name": "timeout",
+              "value": "0"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1568,
+        0
+      ],
+      "id": "15deb1e6-4917-54d1-9687-460f3e8cba1f",
+      "name": "Confirm updates",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{ $('Settings').first().json.base_id }}/Users",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1792,
+        0
+      ],
+      "id": "c113435b-9a92-5045-8cba-29bfa040ff57",
+      "name": "Get user",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Decides what to answer. Only my chat (Users.telegram_chat_id) gets an answer;\n// a message from anyone else is dropped without a reply.\nconst { user_id } = $('Settings').first().json;\nconst rows = $input.first().json.records || [];\nconst me = rows.find((r) => r.fields.user_id === user_id);\nconst myChat = String(me?.fields.telegram_chat_id || '').trim();\nif (!myChat) throw new Error(`The Users row \"${user_id}\" has no telegram_chat_id`);\n\nconst HELP = [\n  '/tailor <link or posting text> - match score and a tailored CV for this job',\n  '/add <careers page or job site link> - follow a company or a job site, checked twice a week',\n  '/help - this message',\n  '',\n  'For LinkedIn postings, paste the full text.',\n].join('\\n');\n\nconst replies = [];\nfor (const m of $('New updates').first().json.messages) {\n  if (String(m.chat_id) !== myChat) continue;\n\n  // \"/tailor_rec...\" from a suggestion of 07: tailor the saved posting, so its saved\n  // requirements are reused and the score matches the suggestion. The record id keeps its case.\n  const saved = m.text.trim().match(/^\\/tailor_(rec\\w{14})(?:@\\w+)?\\s*$/);\n  // \"/tailor@my_bot some text\" -> command \"tailor\", argument \"some text\"\n  const match = m.text.trim().match(/^\\/(\\w+)(?:@\\w+)?\\s*([\\s\\S]*)$/);\n  const command = saved ? 'tailor' : match ? match[1].toLowerCase() : '';\n  const argument = saved ? `saved:${saved[1]}` : match ? match[2].trim() : m.text.trim();\n\n  let reply;\n  if (command === 'start' || command === 'help') {\n    reply = `Joby\\n\\n${HELP}`;\n  } else if (command === 'tailor') {\n    reply = argument\n      ? 'Working on it: match score and a tailored CV in about 2 minutes.'\n      : 'Send /tailor followed by a link to the posting or its text.';\n  } else if (command === 'add') {\n    reply = /https?:\\/\\//.test(argument)\n      ? 'Reading the page and looking for a job board: the answer comes in a few seconds.'\n      : 'Send /add followed by a link to a company\\'s careers page (or one of its jobs) or to a job site.';\n  } else {\n    reply = `Use the following commands:\\n\\n${HELP}`;\n  }\n  replies.push({ json: { chat_id: m.chat_id, command, argument, reply } });\n}\nreturn replies;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2016,
+        0
+      ],
+      "id": "da5635ab-1eb7-56f2-8032-da65782f06c3",
+      "name": "Route"
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.reply }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2240,
+        0
+      ],
+      "id": "cfc0a4a1-fa27-558d-8ba4-ec62d9a8a593",
+      "name": "Send reply",
+      "credentials": {
+        "telegramApi": {
+          "id": "JRUSc8S1S2c7RzW2",
+          "name": "Telegram - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// The /tailor messages that came with a link or text\nreturn $input.all()\n  .filter((i) => i.json.command === 'tailor' && i.json.argument)\n  .map((i) => ({ json: { chat_id: i.json.chat_id, posting: i.json.argument } }));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        -200
+      ],
+      "id": "77f53c29-34b0-53c0-a08e-8f3b54531df3",
+      "name": "Tailor jobs"
+    },
+    {
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "tailor04FlowB001"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        2464,
+        -200
+      ],
+      "id": "99dbe0ce-550f-54db-878b-56e90d401127",
+      "name": "Start tailor"
+    },
+    {
+      "parameters": {
+        "jsCode": "// The /add messages that came with a link\nreturn $input.all()\n  .filter((i) => i.json.command === 'add' && /https?:\\/\\//.test(i.json.argument))\n  .map((i) => ({ json: { chat_id: i.json.chat_id, link: i.json.argument } }));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        -400
+      ],
+      "id": "bf54746c-b8b2-5809-b968-daf2f6cc351b",
+      "name": "Add jobs"
+    },
+    {
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "addCompany09Bot1"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        2464,
+        -400
+      ],
+      "id": "521bee7f-7255-50c1-bc3a-f2f19c9fc861",
+      "name": "Start add"
+    },
+    {
+      "parameters": {
+        "content": "## 03 · Telegram bot (long polling)\nEvery minute: ask Telegram for new messages → confirm them → answer only my chat ID → ask again, until 55 s.\nSuccessful runs are not saved (1,440 a day). Users is read only when a message arrives.\n`/tailor` starts `04 - tailor` and `/add` starts `09 - add company`, without waiting for them.\nA message that arrived and could not be handled → `90 - error alert`.",
+        "height": 200,
+        "width": 2420,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -620
+      ],
+      "id": "7e4a5853-f038-5fe6-b4b9-5d77b51494a6",
+      "name": "Note"
+    }
+  ],
+  "connections": {
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Read token file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read token file": {
+      "main": [
+        [
+          {
+            "node": "Token as text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Token as text": {
+      "main": [
+        [
+          {
+            "node": "Time left",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Time left": {
+      "main": [
+        [
+          {
+            "node": "Get updates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get updates": {
+      "main": [
+        [
+          {
+            "node": "New updates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New updates": {
+      "main": [
+        [
+          {
+            "node": "Confirm updates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirm updates": {
+      "main": [
+        [
+          {
+            "node": "Get user",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get user": {
+      "main": [
+        [
+          {
+            "node": "Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route": {
+      "main": [
+        [
+          {
+            "node": "Add jobs",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Tailor jobs",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send reply": {
+      "main": [
+        [
+          {
+            "node": "Time left",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tailor jobs": {
+      "main": [
+        [
+          {
+            "node": "Start tailor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add jobs": {
+      "main": [
+        [
+          {
+            "node": "Start add",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every minute": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run by hand": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "errorWorkflow": "errAlert90Notify"
+  },
+  "active": false,
+  "pinData": {},
+  "tags": []
+}

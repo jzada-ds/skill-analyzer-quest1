@@ -1,0 +1,1035 @@
+{
+  "id": "weeklyReport08M5",
+  "name": "08 - weekly report",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "7e4cf3ca-1185-54c5-b486-32359c23ed59",
+      "name": "Run by hand"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 12 * * 0"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        200
+      ],
+      "id": "a81cd659-44e7-5fff-aa18-de77d3b831e1",
+      "name": "Sunday 12:00"
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 15,
+        "unit": "minutes"
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        112,
+        400
+      ],
+      "id": "c25b24a9-ece3-5baf-a923-fc2e3be5eca5",
+      "name": "After 07"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Settings for this workflow\nreturn [{ json: {\n  \"base_id\": \"YOUR_AIRTABLE_BASE_ID\",\n  \"user_id\": \"jonathan\",\n  \"model_sonnet\": \"claude-sonnet-5-5\",\n  \"model_haiku\": \"claude-haiku-5-5\",\n  \"relevant_fields\": [\n    \"Data & analytics\",\n    \"Software development\",\n    \"QA & automation\",\n    \"Information systems & IT\"\n  ],\n  \"window_days\": 30,\n  \"recent_days\": 7,\n  \"older_weight\": 0.3,\n  \"map_size\": 25,\n  \"snapshot_size\": 20,\n  \"max_searches\": 4\n} }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "0422437b-c53b-5793-9db6-e5fb25f3ac73",
+      "name": "Settings"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{ $('Settings').first().json.base_id }}/Users",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        448,
+        0
+      ],
+      "id": "ae22df92-0e19-5526-9db6-a5a430cffd2d",
+      "name": "Get user",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// My Users row: where the CV is, which chat gets the answer, and a filter for my rows\nconst { user_id } = $('Settings').first().json;\nconst row = ($input.first().json.records || []).find((r) => r.fields.user_id === user_id);\nif (!row) throw new Error(`No Users row with user_id \"${user_id}\"`);\nconst doc = String(row.fields.cv_doc_id || '').match(/\\/d\\/([\\w-]+)/);\nconst chat = String(row.fields.telegram_chat_id || '').trim();\nif (!chat) throw new Error('telegram_chat_id is empty');\nreturn [{ json: {\n  record_id: row.id,\n  cv_doc_id: doc ? doc[1] : String(row.fields.cv_doc_id).trim(),\n  chat_id: chat,\n  user_filter: `FIND(\",${user_id},\", \",\" & ARRAYJOIN({user}, \",\") & \",\")`,\n} }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ],
+      "id": "d5a6d4a5-212a-5573-80af-8ff219970b24",
+      "name": "Check user"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://www.googleapis.com/drive/v3/files/{{ $('Check user').first().json.cv_doc_id }}/export",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "mimeType",
+              "value": "text/plain"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        896,
+        0
+      ],
+      "id": "9de9f987-2e54-5872-845d-4ab4fbe33f80",
+      "name": "Read CV",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "tauAoQoOcjZJ56FI",
+          "name": "Google Drive - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turns the plain text of \"CV - master\" into the CV model that Render HTML draws.\n// The same model will later come from Claude for a tailored CV.\n//   Line 1 = name, then contact lines until the first heading.\n//   A heading is a line in capitals. \"* \" starts a bullet. \"a | b | c\" starts an item.\n//   \"Label: text\" lines (skills, activities, languages) become bold-label lines.\nconst text = String($input.first().json.data || '').replace(/\\r/g, '');\nconst lines = text.split('\\n').map((l) => l.trim()).filter(Boolean);\nconst isHeading = (l) => /^[A-Z][A-Z &]+$/.test(l);\nconst labelOf = (part) => part.match(/^([^:|]{2,40}):\\s+(.*)$/);\n\nconst [name, ...rest] = lines;\nconst contact = [];\nlet i = 0;\nwhile (i < rest.length && !isHeading(rest[i])) contact.push(rest[i++]);\n\nconst sections = [];\nlet section = null;\nlet item = null;\nfor (; i < rest.length; i++) {\n  const line = rest[i];\n  if (isHeading(line)) {\n    section = { title: line, blocks: [] };\n    sections.push(section);\n    item = null;\n    continue;\n  }\n  const bullet = line.match(/^[*•-]\\s+(.*)$/);\n  if (bullet) {\n    if (!item) { item = { type: 'item', heading: '', lines: [], bullets: [] }; section.blocks.push(item); }\n    item.bullets.push(bullet[1]);\n    continue;\n  }\n  if (line.includes(' | ') && !labelOf(line)) {\n    item = { type: 'item', heading: line, lines: [], bullets: [] };\n    section.blocks.push(item);\n    continue;\n  }\n  if (item) { item.lines.push(line); continue; }\n  const pairs = line.split(' | ').map(labelOf);\n  if (pairs.every(Boolean)) {\n    section.blocks.push({ type: 'labeled', pairs: pairs.map(([, label, value]) => ({ label, text: value })) });\n    continue;\n  }\n  section.blocks.push({ type: 'paragraph', text: line });\n}\n\nreturn [{ json: { cv: { name, contact, sections } } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        0
+      ],
+      "id": "8f596b18-d8ca-5403-a8fb-2ea02d245c3b",
+      "name": "Parse CV"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{ $('Settings').first().json.base_id }}/Experience",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "filterByFormula",
+              "value": "={{ $('Check user').first().json.user_filter }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1344,
+        0
+      ],
+      "id": "506a14f2-7943-5392-a2b2-84e45742ff9d",
+      "name": "Get experience",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{ $('Settings').first().json.base_id }}/Skills",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "filterByFormula",
+              "value": "={{ $('Check user').first().json.user_filter }}"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "offset",
+                    "value": "={{ $response.body.offset }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body.offset }}",
+              "limitPagesFetched": true,
+              "maxRequests": 50
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1568,
+        0
+      ],
+      "id": "43f23018-fc54-522d-817b-d381f424ac0c",
+      "name": "Get skills",
+      "executeOnce": true,
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Puts my verified facts into one numbered list that both Claude calls use, so every\n// CV line can name its source and the check can look the source up:\n//   E3      = experience item 3 (title, type, link, summary)\n//   E3.A2   = achievement 2 of item 3\n//   C14     = line 14 of CV - master (dates, degree, contact: facts the inventory does not keep)\nconst records = (node) => {\n  // Every page of the list (100 rows each): the node reads all pages, one item per page\n  const pages = $(node).all().map((i) => i.json);\n  if (pages[pages.length - 1]?.offset) throw new Error(`${node}: more than 50 pages, raise the page limit`);\n  return pages.flatMap((p) => p.records || []);\n};\n\n// Skills with evidence only. A Gap skill (added by an earlier /tailor) is a skill I do NOT have.\nconst skillRows = records('Get skills');\nconst skills = skillRows\n  .filter((r) => r.fields.skill_name && r.fields.profile_status !== 'Gap')\n  .map((r) => ({\n    record_id: r.id,\n    name: r.fields.skill_name.trim(),\n    aliases: String(r.fields.aliases || '').split(',').map((a) => a.trim()).filter(Boolean),\n    category: r.fields.category || '',\n    status: r.fields.profile_status || '',\n  }));\nconst skillName = Object.fromEntries(skillRows.map((r) => [r.id, r.fields.skill_name]));\n\nconst typeOrder = { Education: 0, Job: 1, Project: 2, Military: 3, Activity: 4, 'Listed only': 5 };\nconst experience = records('Get experience')\n  .filter((r) => r.fields.title)\n  .sort((a, b) => (typeOrder[a.fields.type] ?? 9) - (typeOrder[b.fields.type] ?? 9) || a.fields.title.localeCompare(b.fields.title))\n  .map((r, i) => {\n    const id = `E${i + 1}`;\n    const achievements = String(r.fields.achievements || '').split('\\n')\n      .map((l) => l.trim()).filter((l) => l.startsWith('- '))\n      .map((l, j) => {\n        const m = l.slice(2).match(/^(.*?)\\s*\\[([^\\]]*)\\]$/);\n        return { id: `${id}.A${j + 1}`, text: (m ? m[1] : l.slice(2)).trim(), sources: m ? m[2] : '' };\n      });\n    return {\n      id,\n      record_id: r.id,\n      title: r.fields.title.trim(),\n      type: r.fields.type || '',\n      appears_in: (r.fields.appears_in || []).join(', '),\n      url: r.fields.url || '',\n      summary: String(r.fields.summary || '').trim(),\n      achievements,\n      skills: (r.fields.skills_used || []).map((sid) => skillName[sid]).filter(Boolean),\n      // How I approved this project to be written on a tailored CV\n      cv_text: String(r.fields.cv_text || '').trim(),\n      cv_approved: Boolean(r.fields.cv_approved),\n    };\n  });\n\nconst cvText = String($('Read CV').first().json.data || '').replace(/\\r/g, '');\nconst cvLines = cvText.split('\\n').map((l) => l.trim()).filter(Boolean)\n  .map((text, i) => ({ id: `C${i + 1}`, text }));\n\n// ---------- the same facts as text for the prompts\nfor (const e of experience) e.text = [\n  `[${e.id}] ${e.title} (type: ${e.type}; appears in: ${e.appears_in || '-'}${e.url ? `; link: ${e.url}` : ''})`,\n  `  Summary: ${e.summary || '-'}`,\n  ...e.achievements.map((a) => `  [${a.id}] ${a.text}${a.sources ? ` (source: ${a.sources})` : ''}`),\n  `  Skills shown: ${e.skills.join(', ') || '-'}`,\n].join('\\n');\nconst expText = experience.map((e) => e.text).join('\\n\\n');\nconst skillText = skills.map((s) => `- ${s.name} (${s.category}; ${s.status}${s.aliases.length ? `; also called: ${s.aliases.join(', ')}` : ''})`).join('\\n');\nconst cvLineText = cvLines.map((l) => `[${l.id}] ${l.text}`).join('\\n');\n\nreturn [{\n  json: {\n    experience,\n    skills,\n    // The CV's TECHNICAL SKILLS section: spoken languages have their own LANGUAGES section,\n    // and soft skills (troubleshooting, leadership) are shown by the bullets, not listed\n    cv_skill_names: skills.filter((s) => !['Spoken language', 'Soft skill'].includes(s.category)).map((s) => s.name),\n    cv_lines: cvLines,\n    prompt_text: {\n      experience: expText,\n      skills: skillText,\n      cv: cvLineText,\n    },\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1792,
+        0
+      ],
+      "id": "b92eae98-3f21-5a0c-904d-0181fe62c772",
+      "name": "Build inventory"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{ $('Settings').first().json.base_id }}/Job%20Postings",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "filterByFormula",
+              "value": "=AND({{ $('Check user').first().json.user_filter }}, IS_AFTER({first_seen}, DATEADD(TODAY(), -32, 'days')))"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "offset",
+                    "value": "={{ $response.body.offset }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body.offset }}",
+              "limitPagesFetched": true,
+              "maxRequests": 50
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2016,
+        0
+      ],
+      "id": "fc7147fa-4f8b-5530-957f-d36cae0f1669",
+      "name": "Get postings",
+      "executeOnce": true,
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{ $('Settings').first().json.base_id }}/Job%20Requirements",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "filterByFormula",
+              "value": "={kind} != 'Other'"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "offset",
+                    "value": "={{ $response.body.offset }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body.offset }}",
+              "limitPagesFetched": true,
+              "maxRequests": 50
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2240,
+        0
+      ],
+      "id": "b9b25887-2a80-599c-9bbf-3e44b5bc5eea",
+      "name": "Get requirements",
+      "executeOnce": true,
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{ $('Settings').first().json.base_id }}/Weekly%20Skill%20Demand",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "filterByFormula",
+              "value": "={{ $('Check user').first().json.user_filter }}"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "offset",
+                    "value": "={{ $response.body.offset }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body.offset }}",
+              "limitPagesFetched": true,
+              "maxRequests": 50
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2464,
+        0
+      ],
+      "id": "ed1ef52d-09d4-5545-b37b-44379a2d4439",
+      "name": "Get snapshots",
+      "executeOnce": true,
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Market map, part 1: which postings count, and which skill names they ask for.\n// Postings: first seen in the last window_days, in my fields (role_field). A posting saved before\n// role_field existed is sent to Haiku once to get its field, and the field is saved.\n// Requirements: kind Skill or Language (Other was never scored). Each one gets a key: its\n// Skills row when it is linked to one (or its name or alias matches one), else its own name.\n// Haiku then groups keys that name the same skill (k8s = Kubernetes), in the same call, and says\n// whether each group is a skill at all: rows saved by an early version have no kind, and some are degrees,\n// years of experience or availability (\"1.5+ years of studies remaining\").\nconst settings = $('Settings').first().json;\nconst all = (node) => $(node).all().flatMap((i) => i.json.records || []);\nconst key = (s) => String(s || '').trim().toLowerCase();\n\n// ---------- the week (Sunday to Saturday, Israel time) and the age of each posting\n// Dates as YYYY-MM-DD; settings.today (tests) replaces today's date in Israel\nconst today = settings.today || new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date());\nconst day = (s) => Date.parse(`${s}T00:00:00Z`) / 86400000;\nconst iso = (d) => new Date(d * 86400000).toISOString().slice(0, 10);\nconst weekStart = iso(day(today) - new Date(`${today}T00:00:00Z`).getUTCDay());\nconst age = (date) => day(today) - day(String(date).slice(0, 10));\n\n// ---------- my Skills rows, found by id, name or alias\nconst skillRows = all('Get skills');\nconst byName = {};\nfor (const r of skillRows) {\n  for (const n of [r.fields.skill_name, ...String(r.fields.aliases || '').split(',')]) if (key(n)) byName[key(n)] ??= r.id;\n}\nconst rowById = Object.fromEntries(skillRows.map((r) => [r.id, r]));\n\n// ---------- postings in the window: tagged in my fields, or untagged (Haiku tags them)\nconst fields = settings.relevant_fields;\nconst postings = all('Get postings')\n  .map((r) => ({ id: r.id, f: r.fields, age: r.fields.first_seen ? age(r.fields.first_seen) : 999 }))\n  .filter((p) => p.age >= 0 && p.age < settings.window_days);\nconst tagged = postings.filter((p) => fields.includes(p.f.role_field));\nconst untagged = postings.filter((p) => !p.f.role_field);\nconst candidates = new Set([...tagged, ...untagged].map((p) => p.id));\nif (!candidates.size) throw new Error(`No postings in your fields in the last ${settings.window_days} days: nothing to report`);\n\n// ---------- requirements of those postings, each with a key\nconst reqs = [];\nconst names = {};\nfor (const r of all('Get requirements')) {\n  const pid = (r.fields.job_posting || [])[0];\n  if (!candidates.has(pid)) continue;\n  if (!['Skill', 'Language', undefined].includes(r.fields.kind)) continue;\n  const name = String(r.fields.requirement_name || '').trim();\n  if (!name) continue;\n  const sid = (r.fields.skill || [])[0] || byName[key(name)];\n  const k = sid && rowById[sid] ? `S:${sid}` : `N:${key(name)}`;\n  names[k] ??= { name: sid && rowById[sid] ? rowById[sid].fields.skill_name : name, saved: Boolean(sid && rowById[sid]), raw: new Set(), typed: false };\n  names[k].raw.add(name);\n  if (r.fields.kind) names[k].typed = true;\n  reqs.push({ posting: pid, key: k, importance: r.fields.importance || 'Must', match: r.fields.match_level || '' });\n}\nconst keys = Object.keys(names);\nconst label = Object.fromEntries(keys.map((k, i) => [k, `K${i + 1}`]));\n\n// ---------- one Haiku call: the field of untagged postings, and groups of names\nconst ROLE_FIELDS = ['Data & analytics', 'Software development', 'QA & automation', 'Information systems & IT', 'Hardware & electronics', 'Business & operations', 'Other'];\nconst system = `You clean data for a weekly job-market report.\n\n1. postings: give each posting its role_field, the main field of the work itself:\n- Data & analytics: data analysis, BI, data engineering, data science, machine learning.\n- Software development: writing software (backend, frontend, full stack, mobile, embedded software).\n- QA & automation: software testing, test automation, validation by writing tests or scripts.\n- Information systems & IT: information systems, ERP/CRM, IT, system administration, networks, cyber operations.\n- Hardware & electronics: hardware, electronics, chips, mechanical or other non-software engineering.\n- Business & operations: office, administration, HR, finance, sales, marketing, customer support, operations.\n- Other: anything else.\n\n2. groups: skill names from job requirements, each with a key. Group the keys that name the same skill: another spelling, an abbreviation, a version or a wording (\"k8s\" and \"Kubernetes\", \"Python 3\" and \"Python\", \"MS Excel\" and \"Excel\"). Do not group related but different skills (\"SQL\" and \"PostgreSQL\" stay apart, \"AWS\" and \"Cloud\" stay apart). An alternative (\"Python or R\") goes with the group of its first alternative. Every key is in exactly one group, a group of one is fine. canonical: a name marked (saved) when the group has one, else the most standard name.\nis_skill: true for a skill, tool, technology, method, domain knowledge or human language; false for a degree, student status, years of experience, availability, location or any other condition that is not a skill.`;\n\nconst postingLines = untagged.map((p) => `[${p.id}] ${p.f.job_title || ''} at ${p.f.company || ''}: ${String(p.f.full_text || '').slice(0, 600).replace(/\\s+/g, ' ')}`);\nconst nameLines = keys.map((k) => `[${label[k]}] ${names[k].name}${names[k].saved ? ' (saved)' : ''}`);\nconst userContent = [\n  '<postings>', postingLines.length ? postingLines.join('\\n') : '(none)', '</postings>', '',\n  '<names>', nameLines.join('\\n'), '</names>',\n].join('\\n');\n\nconst idSchema = untagged.length ? { type: 'string', enum: untagged.map((p) => p.id) } : { type: 'string' };\nconst keySchema = keys.length ? { type: 'string', enum: keys.map((k) => label[k]) } : { type: 'string' };\nconst schema = {\n  type: 'object',\n  additionalProperties: false,\n  required: ['postings', 'groups'],\n  properties: {\n    postings: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'role_field'],\n      properties: { id: idSchema, role_field: { type: 'string', enum: ROLE_FIELDS } } } },\n    groups: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['canonical', 'keys', 'is_skill'],\n      properties: { canonical: { type: 'string' }, keys: { type: 'array', items: keySchema }, is_skill: { type: 'boolean' } } } },\n  },\n};\n\nreturn [{\n  json: {\n    week_start: weekStart,\n    today,\n    postings: postings.filter((p) => candidates.has(p.id)).map((p) => ({ id: p.id, age: p.age, role_field: p.f.role_field || '',\n      job_title: p.f.job_title || '', company: p.f.company || '', match_score: p.f.match_score, recommendation: p.f.recommendation || '',\n      priority: p.f.priority, distance_km: p.f.distance_km, position_level: p.f.position_level || '', location: p.f.location || '' })),\n    untagged: untagged.map((p) => p.id),\n    requirements: reqs,\n    names: Object.fromEntries(keys.map((k) => [k, { name: names[k].name, saved: names[k].saved, raw: [...names[k].raw], label: label[k], typed: names[k].typed }])),\n    body: {\n      model: settings.model_haiku,\n      max_tokens: 16000,\n      system,\n      messages: [{ role: 'user', content: userContent }],\n      output_config: { format: { type: 'json_schema', schema } },\n    },\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2688,
+        0
+      ],
+      "id": "84249af3-770f-5835-ab04-b1c922a79bb0",
+      "name": "Plan market"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "anthropicApi",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2026-10-21"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2912,
+        0
+      ],
+      "id": "80f13a49-8b27-5840-a6af-05107ed28da9",
+      "name": "Ask Haiku: names",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "anthropicApi": {
+          "id": "qLrtEjMls0zyi1Wy",
+          "name": "Anthropic account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Market map, part 2: Haiku's groups and fields applied, then per skill: postings in 7 and\n// in 30 days, Must count, demand score = sum over its postings of age weight x (Must 1, Nice 0.5),\n// rank, trend since last week's snapshot, and my status. Then the request for the gap analysis.\n// If the Haiku call failed, every name stays its own group and untagged postings are left out.\nconst settings = $('Settings').first().json;\nconst plan = $('Plan market').first().json;\nconst inventory = $('Build inventory').first().json;\nconst all = (node) => $(node).all().flatMap((i) => i.json.records || []);\nconst res = $input.first().json;\nlet haiku = null;\nlet haikuCost = 0;\nif (!res.error && res.stop_reason === 'end_turn') {\n  try { haiku = JSON.parse((res.content || []).find((b) => b.type === 'text')?.text || 'null'); } catch (e) { haiku = null; }\n}\nif (res.usage) haikuCost = ((res.usage.input_tokens || 0) * 0.1 + (res.usage.output_tokens || 0) * 0.5) / 1e6;\n\n// ---------- postings in my fields (Haiku tags the untagged ones; those tags are saved later)\nconst tags = {};\nfor (const p of haiku?.postings || []) if (plan.untagged.includes(p.id)) tags[p.id] = p.role_field;\nconst fields = settings.relevant_fields;\nconst postings = plan.postings\n  .map((p) => ({ ...p, role_field: p.role_field || tags[p.id] || '' }))\n  .filter((p) => fields.includes(p.role_field));\nconst inField = new Set(postings.map((p) => p.id));\nconst ageOf = Object.fromEntries(postings.map((p) => [p.id, p.age]));\nif (!postings.length) throw new Error(`No postings in your fields in the last ${settings.window_days} days: nothing to report`);\n\n// ---------- groups: key -> group (Haiku's, checked; anything missing stays alone)\nconst byLabel = Object.fromEntries(Object.entries(plan.names).map(([k, v]) => [v.label, k]));\nconst groupOf = {};\nconst groups = [];\nfor (const g of haiku?.groups || []) {\n  const members = [...new Set((g.keys || []).map((l) => byLabel[l]).filter((k) => k && !groupOf[k]))];\n  if (!members.length) continue;\n  const saved = members.find((k) => k.startsWith('S:'));\n  const group = { name: saved ? plan.names[saved].name : String(g.canonical || plan.names[members[0]].name).trim(), members, is_skill: g.is_skill !== false };\n  members.forEach((k) => { groupOf[k] = group; });\n  groups.push(group);\n}\nfor (const k of Object.keys(plan.names)) {\n  if (!groupOf[k]) { const group = { name: plan.names[k].name, members: [k], is_skill: true }; groupOf[k] = group; groups.push(group); }\n}\n\n// ---------- my status per group, from its Skills rows (and the judgments, for names not saved)\nconst rows = Object.fromEntries(all('Get skills').map((r) => [r.id, r]));\nconst statusOf = (group, reqs) => {\n  const mine = group.members.filter((k) => k.startsWith('S:')).map((k) => rows[k.slice(2)]).filter(Boolean);\n  const has = (f, v) => mine.some((r) => r.fields[f] === v);\n  if (has('profile_status', 'In CV')) return 'In CV';\n  if (has('profile_status', 'Hidden strength')) return 'Hidden strength';\n  if (has('learning_status', 'Done')) return 'Learned';\n  if (has('learning_status', 'In progress')) return 'Learning';\n  // Judged Met in most postings although not saved under this name: not a gap\n  const judged = reqs.filter((r) => r.match);\n  if (judged.length && judged.filter((r) => r.match === 'Met').length / judged.length >= 0.5) return 'Matched';\n  return 'Gap';\n};\n\n// A group counts when one of its rows says Skill or Language, or Haiku says it is a skill.\n// Without Haiku's answer, names from rows with no kind (saved by an early version) are left out.\nconst counts = (g) => g.members.some((k) => plan.names[k].typed) || (haiku && g.is_skill);\n\n// ---------- demand per group: each posting counts once, with its strongest importance\nconst W = (age) => (age < settings.recent_days ? 1 : settings.older_weight);\nconst stats = new Map();\nfor (const r of plan.requirements) {\n  if (!inField.has(r.posting)) continue;\n  const g = groupOf[r.key];\n  if (!counts(g)) continue;\n  if (!stats.has(g)) stats.set(g, { postings: new Map(), reqs: [] });\n  const s = stats.get(g);\n  s.reqs.push(r);\n  s.postings.set(r.posting, s.postings.get(r.posting) === 'Must' ? 'Must' : r.importance);\n}\n\n// ---------- last week's snapshot, for the trend\nconst snaps = all('Get snapshots').filter((r) => r.fields.week_start && r.fields.week_start < plan.week_start);\nconst lastWeek = snaps.reduce((m, r) => (r.fields.week_start > m ? r.fields.week_start : m), '');\nconst lastRank = {};\nfor (const r of snaps) {\n  if (r.fields.week_start !== lastWeek) continue;\n  const name = String(r.fields.demand_name || '').split(' · ').slice(1).join(' · ').toLowerCase();\n  if (name) lastRank[name] = r.fields.rank;\n}\n\nconst market = [...stats.entries()].map(([g, s]) => {\n  const list = [...s.postings.entries()];\n  const score = list.reduce((sum, [pid, imp]) => sum + W(ageOf[pid]) * (imp === 'Must' ? 1 : 0.5), 0);\n  const skillIds = g.members.filter((k) => k.startsWith('S:')).map((k) => k.slice(2));\n  return {\n    name: g.name,\n    skill_id: skillIds[0] || null,\n    postings_30d: list.length,\n    postings_7d: list.filter(([pid]) => ageOf[pid] < settings.recent_days).length,\n    must_count: list.filter(([, imp]) => imp === 'Must').length,\n    demand_score: Math.round(score * 100) / 100,\n    status: statusOf(g, s.reqs),\n    other_names: [...new Set(g.members.flatMap((k) => plan.names[k].raw))].filter((n) => n.toLowerCase() !== g.name.toLowerCase()),\n  };\n}).sort((a, b) => b.demand_score - a.demand_score || b.postings_30d - a.postings_30d || a.name.localeCompare(b.name));\nmarket.forEach((m, i) => {\n  m.rank = i + 1;\n  const before = lastRank[m.name.toLowerCase()];\n  m.trend = !lastWeek ? '' : before == null ? 'new' : before > m.rank ? `up ${before - m.rank}` : before < m.rank ? `down ${m.rank - before}` : 'same';\n});\n\n// ---------- the gap analysis request (Sonnet, structured, no tools: the web search is a second call)\nconst top = market.slice(0, settings.map_size);\nconst statusNote = 'Gap = no evidence anywhere. In CV = shown in the CV. Hidden strength = shown on GitHub or the personal site but not in the CV. Learning = being learned now. Learned = marked done. Matched = judged met in most postings, though not saved under this name.';\nconst system = `You write the weekly skill plan for a job-search tool. The candidate is a third-year Information Systems Engineering student in Israel looking for a student position in: ${fields.join(', ')}. You get this week's market map (the skills the job postings in those fields ask for, ranked by demand) with the candidate's status for each, and the candidate's verified profile.\n\nStatuses: ${statusNote}\n\nReturn\nKeep it short: the report is read on a phone.\n- summary: at most two short sentences (40 words): what the market asks for this week, and where the candidate stands.\n- gaps: the 2 or 3 skills with status Gap whose learning would most raise the candidate's match with these postings. Prefer high demand, Must over Nice to have, many postings this week, and skills that build on what the candidate already knows. Skip what a student cannot reasonably show (years of experience, clearances, seniority). For each:\n  - why: one short sentence (at most 20 words) with the numbers from the map.\n  - learning_topics: 3 to 5 concrete topics in learning order, each at most 8 words, sized for a student who learns part time.\n  - mini_project: a small portfolio project, about one week part time, that uses this skill together with skills the candidate already has, ending in something concrete on GitHub. title, description (at most two short sentences), done_when (one short sentence).\n  - search_query: one English web search query (at most 8 words) that would find the best current learning resources for these topics.\n- hidden_strengths: up to 3 skills from the map with status Hidden strength that the CV should show. evidence_ids: the profile items (E ids) that prove it. cv_line: one CV bullet that states only what those items show, with no invented numbers or claims.\n- weekly_task: one concrete task for this week, 3 to 5 hours, usually the first steps of the first gap's mini-project or its first topic. title, steps (3 to 5, each at most 15 words), done_when.\n\nUse only skills from the map. Never invent experience.`;\n\nconst mapLines = top.map((m) => `${m.rank}. ${m.name} | demand ${m.demand_score} | ${m.postings_7d} postings this week, ${m.postings_30d} in 30 days | Must in ${m.must_count} | status ${m.status}${m.other_names.length ? ` | also written: ${m.other_names.slice(0, 3).join(', ')}` : ''}`);\nconst userContent = [\n  `<market_map postings_in_fields=\"${postings.length}\" this_week=\"${postings.filter((p) => p.age < settings.recent_days).length}\">`, mapLines.join('\\n'), '</market_map>', '',\n  '<profile_experience>', inventory.prompt_text.experience, '</profile_experience>', '',\n  '<profile_skills>', inventory.prompt_text.skills, '</profile_skills>', '',\n  'Write the weekly skill plan.',\n].join('\\n');\n\nconst names = (status) => top.filter((m) => status.includes(m.status)).map((m) => m.name);\nconst enumOr = (list) => (list.length ? { type: 'string', enum: list } : { type: 'string' });\nconst schema = {\n  type: 'object',\n  additionalProperties: false,\n  required: ['summary', 'gaps', 'hidden_strengths', 'weekly_task'],\n  properties: {\n    summary: { type: 'string' },\n    gaps: { type: 'array', items: { type: 'object', additionalProperties: false,\n      required: ['skill', 'why', 'learning_topics', 'mini_project', 'search_query'],\n      properties: {\n        skill: enumOr(names(['Gap'])),\n        why: { type: 'string' },\n        learning_topics: { type: 'array', items: { type: 'string' } },\n        mini_project: { type: 'object', additionalProperties: false, required: ['title', 'description', 'done_when'],\n          properties: { title: { type: 'string' }, description: { type: 'string' }, done_when: { type: 'string' } } },\n        search_query: { type: 'string' },\n      } } },\n    hidden_strengths: { type: 'array', items: { type: 'object', additionalProperties: false,\n      required: ['skill', 'evidence_ids', 'cv_line'],\n      properties: {\n        skill: enumOr(names(['Hidden strength'])),\n        evidence_ids: { type: 'array', items: enumOr(inventory.experience.map((e) => e.id)) },\n        cv_line: { type: 'string' },\n      } } },\n    weekly_task: { type: 'object', additionalProperties: false, required: ['title', 'steps', 'done_when'],\n      properties: { title: { type: 'string' }, steps: { type: 'array', items: { type: 'string' } }, done_when: { type: 'string' } } },\n  },\n};\n\nreturn [{\n  json: {\n    week_start: plan.week_start,\n    today: plan.today,\n    last_week: lastWeek,\n    postings,\n    tags,\n    market,\n    haiku_ok: Boolean(haiku),\n    cost_usd: haikuCost,\n    body: {\n      model: settings.model_sonnet,\n      max_tokens: 8000,\n      fallbacks: 'default',\n      system,\n      messages: [{ role: 'user', content: userContent }],\n      output_config: { format: { type: 'json_schema', schema } },\n    },\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3136,
+        0
+      ],
+      "id": "b65fce7e-3e89-58fe-b556-54d690c183db",
+      "name": "Build market map"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "anthropicApi",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2026-10-21"
+            },
+            {
+              "name": "anthropic-beta",
+              "value": "server-side-fallback-2026-07-01"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        3360,
+        0
+      ],
+      "id": "12274bdc-26c6-5f3f-a8a5-036c51f086ab",
+      "name": "Ask Sonnet: gaps",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "anthropicApi": {
+          "id": "qLrtEjMls0zyi1Wy",
+          "name": "Anthropic account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Reads the gap analysis (checked against the map), and builds the resources request:\n// Sonnet with web search finds 2-3 real, current resources per gap skill. Web search\n// answers come with citations, which structured output does not allow, so this call answers\n// in plain lines and the code keeps only links that came from the search results.\nconst settings = $('Settings').first().json;\nconst map = $('Build market map').first().json;\nconst res = $input.first().json;\nif (res.stop_reason === 'refusal') throw new Error(`Claude declined the gap analysis: ${JSON.stringify(res.stop_details || {})}`);\nif (res.stop_reason === 'max_tokens') throw new Error('The gap analysis was cut off (max_tokens)');\nif (res.stop_reason !== 'end_turn') throw new Error(`Unexpected stop_reason: ${res.stop_reason}`);\nconst out = JSON.parse((res.content || []).find((b) => b.type === 'text')?.text || 'null');\nconst usage = res.usage || {};\nconst cost = ((usage.input_tokens || 0) * 2 + (usage.output_tokens || 0) * 10) / 1e6;\n\nconst byName = Object.fromEntries(map.market.map((m) => [m.name, m]));\nconst seen = new Set();\nconst gaps = (out.gaps || []).filter((g) => byName[g.skill]?.status === 'Gap' && !seen.has(g.skill) && seen.add(g.skill)).slice(0, 3)\n  .map((g) => ({ ...g, learning_topics: g.learning_topics.slice(0, 5) }));\nconst strengths = (out.hidden_strengths || []).filter((h) => byName[h.skill]?.status === 'Hidden strength').slice(0, 3);\nif (!gaps.length) throw new Error('The gap analysis named no gap skill from the map');\n\nconst system = `You find learning resources for a student, using web search. For each skill below, find 2 or 3 resources that are current (still maintained or published in the last few years), free or cheap, and good for a beginner who learns part time. The first one should come from the official source of the tool or library (its documentation or official tutorials, e.g. scikit-learn.org, pytorch.org, docs.docker.com); the others from well-known sources (a university or a known learning platform such as Coursera, edX, Kaggle Learn, freeCodeCamp, DataCamp, Real Python, or the official docs again). Do not use content-farm or SEO blogs, personal blogs or unknown sites. Prefer the topics listed for each skill. Use one search per skill (the suggested search, or a better one, e.g. adding the official site's name). Then answer with one line per resource and nothing else:\nRES | <skill exactly as given> | <resource title> | <url> | <kind: docs, course, tutorial, video, book or practice>\nUse only URLs that appeared in your search results.`;\nconst userContent = gaps.map((g) => `Skill: ${g.skill}\\nTopics: ${g.learning_topics.join('; ')}\\nSuggested search: ${g.search_query}`).join('\\n\\n');\n\nreturn [{\n  json: {\n    analysis: { summary: out.summary || '', gaps, hidden_strengths: strengths, weekly_task: out.weekly_task },\n    cost_usd: map.cost_usd + cost,\n    body: {\n      model: settings.model_sonnet,\n      max_tokens: 16000,\n      system,\n      tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: Math.min(settings.max_searches, gaps.length + 1) }],\n      messages: [{ role: 'user', content: userContent }],\n    },\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3584,
+        0
+      ],
+      "id": "7ef10558-02ab-51d7-af05-1c6508ff6932",
+      "name": "Check gaps"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "anthropicApi",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2026-10-21"
+            },
+            {
+              "name": "anthropic-beta",
+              "value": "server-side-fallback-2026-07-01"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        3808,
+        0
+      ],
+      "id": "d6b49b44-dcf0-5ffe-b1dc-1ed5986ebefb",
+      "name": "Ask Sonnet: resources",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "anthropicApi": {
+          "id": "qLrtEjMls0zyi1Wy",
+          "name": "Anthropic account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// The resources Sonnet found with web search. A link is kept only when it appeared in the\n// search results of this call, so no invented URL reaches the report. If the call failed, the\n// report goes out without resources and says so.\nconst prev = $('Check gaps').first().json;\nconst res = $input.first().json;\nconst usage = res.usage || {};\nconst searches = usage.server_tool_use?.web_search_requests || 0;\nconst cost = ((usage.input_tokens || 0) * 2 + (usage.output_tokens || 0) * 10) / 1e6 + searches * 0.01;\n\n// Every URL in the search results (any block that is not Claude's own text)\nconst norm = (u) => String(u).replace(/[#?].*$/, '').replace(/\\/+$/, '').toLowerCase();\nconst found = new Set();\nfor (const b of res.content || []) {\n  if (b.type === 'text') continue;\n  for (const u of JSON.stringify(b).match(/https?:\\/\\/[^\"\\s\\\\]+/g) || []) found.add(norm(u));\n}\n\nconst skills = new Set(prev.analysis.gaps.map((g) => g.skill));\nconst bySkill = {};\nlet dropped = 0;\nconst text = (res.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');\nfor (const line of text.split('\\n')) {\n  const m = line.match(/^\\s*RES\\s*\\|\\s*(.+?)\\s*\\|\\s*(.+?)\\s*\\|\\s*(https?:\\/\\/\\S+?)\\s*\\|\\s*(\\w+)\\s*$/);\n  if (!m || !skills.has(m[1])) continue;\n  if (!found.has(norm(m[3]))) { dropped += 1; continue; }\n  (bySkill[m[1]] ??= []);\n  if (bySkill[m[1]].length < 3 && !bySkill[m[1]].some((r) => norm(r.url) === norm(m[3]))) bySkill[m[1]].push({ title: m[2], url: m[3], kind: m[4].toLowerCase() });\n}\n\nlet problem = '';\nif (res.error) problem = `web search failed: ${res.error.message || 'error'}`;\nelse if (res.stop_reason === 'pause_turn') problem = 'web search stopped early';\nelse if (!Object.keys(bySkill).length) problem = 'no resources found';\n\nreturn [{\n  json: {\n    ...prev,\n    analysis: { ...prev.analysis, gaps: prev.analysis.gaps.map((g) => ({ ...g, resources: bySkill[g.skill] || [] })) },\n    resources_problem: problem,\n    resources_dropped: dropped,\n    searches,\n    cost_usd: prev.cost_usd + cost,\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4032,
+        0
+      ],
+      "id": "35676ae8-95fe-5aa6-b432-f3ba809c32f7",
+      "name": "Read resources"
+    },
+    {
+      "parameters": {
+        "jsCode": "// The weekly Telegram report: top 3 skills, the gaps with topics, resources and a\n// mini-project, one task for the week, hidden strengths for the CV, and the week's best postings.\n// Two messages (overview, then the learning plan), each under Telegram's limit. Sent as HTML, so\n// every text from outside is escaped. Also a plain-text copy of both for Weekly Reports.\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst settings = $('Settings').first().json;\nconst map = $('Build market map').first().json;\nconst r = $input.first().json;\nconst a = r.analysis;\n\nconst months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];\nconst nice = (d) => `${Number(d.slice(8, 10))} ${months[Number(d.slice(5, 7)) - 1]}`;\nconst STATUS = { 'In CV': '✅ in your CV', 'Hidden strength': '💎 on GitHub/site, not in CV', Learned: '🎓 learned', Learning: '📚 learning', Matched: '✅ you have it', Gap: '❌ gap' };\nconst trend = (t) => ({ new: ' · new', same: '' }[t] ?? (t.startsWith('up') ? ` · ⬆️${t.slice(3)}` : t.startsWith('down') ? ` · ⬇️${t.slice(5)}` : ''));\nconst thisWeek = map.postings.filter((p) => p.age < settings.recent_days);\n\nconst lines = [\n  `<b>📊 Weekly report · week of ${nice(map.week_start)}</b>`,\n  `${thisWeek.length} new postings in your fields this week, ${map.postings.length} in the last 30 days.`,\n  esc(a.summary),\n  '',\n  '<b>🔥 Top 3 skills</b>',\n  ...map.market.slice(0, 3).map((m) => `${m.rank}. <b>${esc(m.name)}</b>: ${m.postings_7d} this week, ${m.postings_30d} in 30 days, Must in ${m.must_count}${trend(m.trend)}\\n    ${STATUS[m.status] || m.status}`),\n  '',\n  `<b>🎯 ${a.gaps.length} gap${a.gaps.length > 1 ? 's' : ''} to close</b> (learning plan in the next message)`,\n  ...a.gaps.map((g, i) => `${i + 1}. <b>${esc(g.skill)}</b>: ${esc(g.why)}`),\n  '',\n];\n\nconst t = a.weekly_task;\nlines.push('<b>✅ This week\\'s task</b>', `<b>${esc(t.title)}</b>`, ...t.steps.slice(0, 5).map((s, i) => `${i + 1}. ${esc(s)}`), `Done when: ${esc(t.done_when)}`, '');\n\nif (a.hidden_strengths.length) {\n  lines.push('<b>💎 Add to your CV</b>', ...a.hidden_strengths.map((h) => `• <b>${esc(h.skill)}</b>: \"${esc(h.cv_line)}\"`), '');\n}\n\n// The week's best postings for me: student or intern, in my fields, not too far, not Skip, by priority\nconst best = thisWeek\n  .filter((p) => ['Student', 'Intern', ''].includes(p.position_level) && p.priority !== 0 && p.match_score != null && p.recommendation !== 'Skip')\n  .sort((x, y) => (y.priority ?? y.match_score) - (x.priority ?? x.match_score))\n  .slice(0, 3);\nif (best.length) {\n  lines.push('<b>📌 Best postings this week</b>',\n    ...best.map((p) => `• ${esc(p.company)} - ${esc(p.job_title)}: ${p.match_score}/100 → ${esc(p.recommendation)}${p.distance_km != null ? `, ${p.distance_km} km` : ''}\\n   /tailor_${p.id}`), '');\n}\nlines.push(`Full map: Airtable, Weekly Skill Demand. Cost: $${r.cost_usd.toFixed(3)}`);\n\n// Message 2: the learning plan of each gap (topics, project, resources)\nconst plan = ['<b>📚 Learning plan</b>', ''];\na.gaps.forEach((g, i) => {\n  plan.push(`${i + 1}. <b>${esc(g.skill)}</b>`,\n    ...g.learning_topics.map((x, j) => `   ${j + 1}) ${esc(x)}`),\n    `Project: <i>${esc(g.mini_project.title)}</i>. ${esc(g.mini_project.description)}`,\n    `Done when: ${esc(g.mini_project.done_when)}`);\n  if (g.resources.length) plan.push(...g.resources.map((x) => `• <a href=\"${esc(x.url)}\">${esc(x.title)}</a> (${esc(x.kind)})`));\n  plan.push('');\n});\nif (r.resources_problem) plan.push(`(Resources: ${esc(r.resources_problem)}.)`);\n\n// Telegram allows 4096 characters per message: a long part goes on in another message,\n// cut between whole lines, never inside a tag\nconst messages = [];\nfor (const part of [lines, plan]) {\n  let text = '';\n  for (const line of part) {\n    if (text && text.length + line.length + 1 > 4000) { messages.push(text); text = ''; }\n    text += (text ? '\\n' : '') + line;\n  }\n  if (text.trim()) messages.push(text);\n}\nconst plain = messages.join('\\n\\n').replace(/<a href=\"([^\"]+)\">([^<]*)<\\/a>/g, '$2 ($1)').replace(/<[^>]+>/g, '')\n  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');\nreturn messages.map((text, i) => ({ json: { text, ...(i === 0 ? { plain } : {}) } }));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4256,
+        0
+      ],
+      "id": "5e361690-3157-5a80-b43c-78bf4718a8ec",
+      "name": "Build report"
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "chatId": "={{ $('Check user').first().json.chat_id }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        4480,
+        -120
+      ],
+      "id": "7473a62f-b9bd-5453-8260-0254dba884c6",
+      "name": "Send report",
+      "credentials": {
+        "telegramApi": {
+          "id": "JRUSc8S1S2c7RzW2",
+          "name": "Telegram - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Everything the report writes to Airtable, one request per item (up to 10 records each).\n// Running the report again in the same week replaces that week's rows (upsert by name).\n//   Weekly Skill Demand: a snapshot of the top skills (never recalculated later)\n//   Skills: the learning plan on each gap skill (learning_status To learn if empty), new aliases\n//   Job Postings: the field Haiku gave postings saved before role_field existed\n//   Weekly Reports: this week's task and the report text\nconst settings = $('Settings').first().json;\nconst user = $('Check user').first().json;\nconst map = $('Build market map').first().json;\nconst { analysis } = $('Read resources').first().json;\nconst report = $('Build report').first().json;\nconst url = (table) => `https://api.airtable.com/v0/${settings.base_id}/${encodeURIComponent(table)}`;\nconst inTens = (list) => Array.from({ length: Math.ceil(list.length / 10) }, (_, i) => list.slice(i * 10, i * 10 + 10));\nconst requests = [];\nconst upsert = (table, merge, records) => inTens(records).forEach((recs) => requests.push({\n  method: 'PATCH', url: url(table), body: { performUpsert: { fieldsToMergeOn: [merge] }, records: recs, typecast: true } }));\n\n// ---------- Weekly Skill Demand\nupsert('Weekly Skill Demand', 'demand_name', map.market.slice(0, settings.snapshot_size).map((m) => ({ fields: {\n  demand_name: `${map.week_start} · ${m.name}`,\n  week_start: map.week_start,\n  rank: m.rank,\n  postings_count: m.postings_30d,\n  postings_7d: m.postings_7d,\n  must_count: m.must_count,\n  demand_score: m.demand_score,\n  ...(m.skill_id ? { skill: [m.skill_id] } : {}),\n  user: [user.record_id],\n} })));\n\n// ---------- Skills: the learning plan, and names written another way become aliases\nconst rows = Object.fromEntries($('Get skills').all().flatMap((i) => i.json.records || []).map((r) => [r.id, r]));\nconst byMarket = Object.fromEntries(map.market.map((m) => [m.name, m]));\nconst patches = {};\nconst creates = [];\nfor (const g of analysis.gaps) {\n  const plan = {\n    learning_topics: g.learning_topics.map((t, i) => `${i + 1}. ${t}`).join('\\n'),\n    mini_project: `${g.mini_project.title}\\n${g.mini_project.description}\\nDone when: ${g.mini_project.done_when}`,\n    resources: g.resources.length ? g.resources.map((x) => `${x.title} (${x.kind}): ${x.url}`).join('\\n') : `Search: ${g.search_query}`,\n  };\n  const id = byMarket[g.skill]?.skill_id;\n  if (id && rows[id]) {\n    patches[id] = { ...plan, ...(rows[id].fields.learning_status ? {} : { learning_status: 'To learn' }) };\n  } else {\n    creates.push({ fields: { skill_name: g.skill, learning_status: 'To learn', ...plan, user: [user.record_id] } });\n  }\n}\nfor (const m of map.market) {\n  const row = m.skill_id && rows[m.skill_id];\n  if (!row || !m.other_names.length) continue;\n  const have = String(row.fields.aliases || '').split(',').map((s) => s.trim()).filter(Boolean);\n  const lower = new Set([row.fields.skill_name, ...have].map((s) => String(s).toLowerCase()));\n  const add = m.other_names.filter((n) => !lower.has(n.toLowerCase()) && n.length <= 60 && !/ or |\\//i.test(n));\n  if (add.length) patches[m.skill_id] = { ...(patches[m.skill_id] || {}), aliases: [...have, ...add].join(', ') };\n}\ninTens(Object.entries(patches).map(([id, fields]) => ({ id, fields }))).forEach((records) =>\n  requests.push({ method: 'PATCH', url: url('Skills'), body: { records, typecast: true } }));\ninTens(creates).forEach((records) => requests.push({ method: 'POST', url: url('Skills'), body: { records, typecast: true } }));\n\n// ---------- Job Postings: fields for postings saved before role_field existed\ninTens(Object.entries(map.tags).map(([id, role_field]) => ({ id, fields: { role_field } }))).forEach((records) =>\n  requests.push({ method: 'PATCH', url: url('Job Postings'), body: { records, typecast: true } }));\n\n// ---------- Weekly Reports\nconst t = analysis.weekly_task;\nupsert('Weekly Reports', 'report_name', [{ fields: {\n  report_name: `Week of ${map.week_start}`,\n  week_start: map.week_start,\n  weekly_task: `${t.title}\\n${t.steps.map((s, i) => `${i + 1}. ${s}`).join('\\n')}\\nDone when: ${t.done_when}`,\n  report_text: report.plain,\n  sent_at: map.today,\n  user: [user.record_id],\n} }]);\n\nreturn requests.map((json) => ({ json }));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4480,
+        120
+      ],
+      "id": "3cbfc0e1-9299-59b0-a671-e5fe1e0abef5",
+      "name": "Plan writes"
+    },
+    {
+      "parameters": {
+        "method": "={{ $json.method }}",
+        "url": "={{ $json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        4704,
+        120
+      ],
+      "id": "23d70f69-22c2-5c5e-95b1-0328e66eecae",
+      "name": "Write to Airtable",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// A report run again in the same week replaces that week's snapshot: the rows of this week that\n// are not in the new snapshot (a skill that left the top, or a name fixed since) are deleted.\n// Earlier weeks are never touched.\nconst settings = $('Settings').first().json;\nconst map = $('Build market map').first().json;\nconst keep = new Set(map.market.slice(0, settings.snapshot_size).map((m) => `${map.week_start} · ${m.name}`));\nconst stale = $('Get snapshots').all().flatMap((i) => i.json.records || [])\n  .filter((r) => r.fields.week_start === map.week_start && !keep.has(r.fields.demand_name))\n  .map((r) => r.id);\nconst url = `https://api.airtable.com/v0/${settings.base_id}/${encodeURIComponent('Weekly Skill Demand')}`;\nreturn Array.from({ length: Math.ceil(stale.length / 10) }, (_, i) => stale.slice(i * 10, i * 10 + 10))\n  .map((ids) => ({ json: { url: `${url}?${ids.map((id) => `records[]=${id}`).join('&')}` } }));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4480,
+        320
+      ],
+      "id": "af31a941-34e7-5daf-9b9d-c42044945357",
+      "name": "Plan cleanup"
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "={{ $json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        4704,
+        320
+      ],
+      "id": "9f87de40-7585-58e5-9d18-be991bfe54fe",
+      "name": "Delete old rows",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "content": "## 08 · Weekly report\nSunday 12:00 (+15 min, after 07), or by hand. Postings in my fields, last 30 days (last 7 count most) → skill requirements → Haiku: fields of old postings + names of the same skill → market map in code (demand, rank, trend, my status) → Sonnet: 2–3 gaps, hidden strengths, one task → Sonnet + web search: real resources → Telegram → Airtable: snapshot, learning plan, report.\nErrors go to `90 - error alert`.",
+        "height": 220,
+        "width": 520,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -420
+      ],
+      "id": "816210b5-6417-5643-be38-12674d7059f3",
+      "name": "Note"
+    }
+  ],
+  "connections": {
+    "Run by hand": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sunday 12:00": {
+      "main": [
+        [
+          {
+            "node": "After 07",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "After 07": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Get user",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get user": {
+      "main": [
+        [
+          {
+            "node": "Check user",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check user": {
+      "main": [
+        [
+          {
+            "node": "Read CV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read CV": {
+      "main": [
+        [
+          {
+            "node": "Parse CV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse CV": {
+      "main": [
+        [
+          {
+            "node": "Get experience",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get experience": {
+      "main": [
+        [
+          {
+            "node": "Get skills",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get skills": {
+      "main": [
+        [
+          {
+            "node": "Build inventory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build inventory": {
+      "main": [
+        [
+          {
+            "node": "Get postings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get postings": {
+      "main": [
+        [
+          {
+            "node": "Get requirements",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get requirements": {
+      "main": [
+        [
+          {
+            "node": "Get snapshots",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get snapshots": {
+      "main": [
+        [
+          {
+            "node": "Plan market",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan market": {
+      "main": [
+        [
+          {
+            "node": "Ask Haiku: names",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Haiku: names": {
+      "main": [
+        [
+          {
+            "node": "Build market map",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build market map": {
+      "main": [
+        [
+          {
+            "node": "Ask Sonnet: gaps",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Sonnet: gaps": {
+      "main": [
+        [
+          {
+            "node": "Check gaps",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check gaps": {
+      "main": [
+        [
+          {
+            "node": "Ask Sonnet: resources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Sonnet: resources": {
+      "main": [
+        [
+          {
+            "node": "Read resources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read resources": {
+      "main": [
+        [
+          {
+            "node": "Build report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build report": {
+      "main": [
+        [
+          {
+            "node": "Send report",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Plan writes",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Plan cleanup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan writes": {
+      "main": [
+        [
+          {
+            "node": "Write to Airtable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan cleanup": {
+      "main": [
+        [
+          {
+            "node": "Delete old rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "timezone": "Asia/Jerusalem",
+    "errorWorkflow": "errAlert90Notify"
+  },
+  "active": false,
+  "pinData": {},
+  "tags": []
+}

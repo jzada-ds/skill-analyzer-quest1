@@ -1,0 +1,1184 @@
+{
+  "id": "pB7qL2mX9vR4tK8w",
+  "name": "02 - profile build",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "5e1d8818-d42a-5259-bb6b-535b9fec243e",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 11 * * 0"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        200
+      ],
+      "id": "4f3bca6b-e568-5624-85b4-8506192aacf6",
+      "name": "Every Sunday"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "25388d3b-7a1a-507e-8c97-05c1c869fb0c",
+              "name": "base_id",
+              "value": "YOUR_AIRTABLE_BASE_ID",
+              "type": "string"
+            },
+            {
+              "id": "3066e3ee-e5e8-5ae2-9929-f493543c4ddd",
+              "name": "user_id",
+              "value": "jonathan",
+              "type": "string"
+            },
+            {
+              "id": "512cbf22-a9a7-57ba-a2cd-5201a5ef03b3",
+              "name": "model",
+              "value": "claude-sonnet-5-5",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        224,
+        0
+      ],
+      "id": "14a0649e-8d26-5ac9-ad91-62bde964ded8",
+      "name": "Settings"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{ $('Settings').first().json.base_id }}/Users",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        448,
+        0
+      ],
+      "id": "2f742105-a2d8-5d58-aa5e-e6c934719571",
+      "name": "Get user",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Finds my row in Users, checks the fields this workflow needs,\n// and cleans them up (a full link works as well as a bare ID or username).\nconst { user_id } = $('Settings').first().json;\nconst rows = $input.first().json.records || [];\nconst matches = rows.filter((r) => r.fields.user_id === user_id);\nif (matches.length !== 1) {\n  const found = rows.map((r) => r.fields.user_id);\n  throw new Error(`Expected one Users row with user_id \"${user_id}\", found ${matches.length}. user_id values in the table: ${JSON.stringify(found)}`);\n}\n\nconst { id, fields } = matches[0];\nconst missing = ['cv_doc_id', 'github_username', 'website_url', 'telegram_chat_id'].filter((f) => !fields[f]);\nif (missing.length) {\n  throw new Error(`The Users row \"${user_id}\" has empty fields: ${missing.join(', ')}`);\n}\n\nconst docLink = String(fields.cv_doc_id).match(/\\/d\\/([\\w-]+)/);\nconst githubLink = String(fields.github_username).match(/github\\.com\\/([\\w-]+)/);\nconst site = String(fields.website_url).trim().replace(/\\/+$/, '');\n\nreturn [{\n  json: {\n    record_id: id,\n    user_id,\n    cv_doc_id: docLink ? docLink[1] : String(fields.cv_doc_id).trim(),\n    github_username: githubLink ? githubLink[1] : String(fields.github_username).trim(),\n    website_url: /^https?:\\/\\//.test(site) ? site : `https://${site}`,\n    chat_id: String(fields.telegram_chat_id).trim(),\n    // What the sources looked like at the last build; empty before the first one\n    sources_hash: fields.sources_hash || '',\n    // Airtable formula that keeps only rows linked to this user (used by the Get nodes)\n    user_filter: `FIND(\",${user_id},\", \",\" & ARRAYJOIN({user}, \",\") & \",\")`,\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ],
+      "id": "ab9a396c-8b40-55d9-933e-6a787f8b3f73",
+      "name": "Check user"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://www.googleapis.com/drive/v3/files/{{ $json.cv_doc_id }}/export",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "mimeType",
+              "value": "text/plain"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        896,
+        0
+      ],
+      "id": "7cb53be3-d48a-5011-8f91-63e3c64c934e",
+      "name": "Read CV",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "tauAoQoOcjZJ56FI",
+          "name": "Google Drive - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.github.com/users/{{ $('Check user').first().json.github_username }}/repos",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "type",
+              "value": "owner"
+            },
+            {
+              "name": "sort",
+              "value": "pushed"
+            },
+            {
+              "name": "per_page",
+              "value": "100"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1120,
+        0
+      ],
+      "id": "f5fb2af2-78f9-5568-b79a-369965be7e22",
+      "name": "List repos",
+      "credentials": {
+        "githubApi": {
+          "id": "POzC9yjMJTER5RBW",
+          "name": "GitHub account"
+        }
+      },
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.github.com/repos/{{ $json.full_name }}/readme",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github.raw+json"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1344,
+        0
+      ],
+      "id": "e2885272-a65b-5726-b5d9-583bb000aa6d",
+      "name": "Read READMEs",
+      "credentials": {
+        "githubApi": {
+          "id": "POzC9yjMJTER5RBW",
+          "name": "GitHub account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Check user').first().json.website_url }}",
+        "authentication": "none",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1568,
+        0
+      ],
+      "id": "97e38583-b05a-5ca6-a91b-58a5eb59515a",
+      "name": "Fetch homepage",
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Lists the pages to read from my site: the homepage itself,\n// plus every project page it links to (same site, path under /work/).\nconst home = $('Check user').first().json.website_url;\nconst origin = home.match(/^https?:\\/\\/[^/]+/)[0];\nconst html = String($input.first().json.data || '');\n\nconst urls = new Set([home]);\nfor (const [, raw] of html.matchAll(/href=\"([^\"]+)\"/g)) {\n  const href = raw.split(/[?#]/)[0];\n  const path = href.startsWith(origin) ? href.slice(origin.length) : href;\n  if (path.startsWith('/work/')) urls.add(origin + path.replace(/\\/+$/, ''));\n}\n\nreturn [...urls].map((url) => ({ json: { url } }));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1792,
+        0
+      ],
+      "id": "1088136f-8b5f-5563-bbc8-4bf4e8facdce",
+      "name": "Find site pages"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "authentication": "none",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          },
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 300
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2016,
+        0
+      ],
+      "id": "84342506-aae7-568f-8377-89910482ab3b",
+      "name": "Fetch site pages",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{ $('Settings').first().json.base_id }}/Experience",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "filterByFormula",
+              "value": "={{ $('Check user').first().json.user_filter }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2240,
+        0
+      ],
+      "id": "f9970589-6a2b-5030-8d0c-ab74600ab762",
+      "name": "Get experience",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{ $('Settings').first().json.base_id }}/Skills",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "filterByFormula",
+              "value": "={{ $('Check user').first().json.user_filter }}"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "offset",
+                    "value": "={{ $response.body.offset }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body.offset }}",
+              "limitPagesFetched": true,
+              "maxRequests": 50
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2464,
+        0
+      ],
+      "id": "c56c8afc-5f9d-5e3e-939f-d6b9a1e87d8c",
+      "name": "Get skills",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Puts the three sources and the names already in Airtable into one\n// request for Claude, with a JSON schema that fixes the shape of the answer.\nconst settings = $('Settings').first().json;\n\n// ---------- helpers\nconst clip = (text, max) => (text.length > max ? `${text.slice(0, max)}\\n[...cut]` : text);\nconst htmlToText = (html) => String(html || '')\n  .replace(/<(script|style|noscript|svg|head)\\b[\\s\\S]*?<\\/\\1>/gi, ' ')\n  .replace(/<br\\s*\\/?>/gi, '\\n')\n  .replace(/<li\\b[^>]*>/gi, '\\n- ')\n  .replace(/<\\/(p|div|li|ul|ol|h[1-6]|section|article|header|footer|tr|table)>/gi, '\\n')\n  .replace(/<[^>]+>/g, ' ')\n  .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')\n  .replace(/&quot;/g, '\"').replace(/&#39;|&#x27;|&apos;/g, \"'\")\n  .replace(/[ \\t]+/g, ' ')\n  .replace(/ *\\n\\s*/g, '\\n')\n  .trim();\nconst records = (node) => {\n  // Every page of the list (100 rows each): the node reads all pages, one item per page\n  const pages = $(node).all().map((i) => i.json);\n  if (pages[pages.length - 1]?.offset) throw new Error(`${node}: more than 50 pages, raise the page limit`);\n  return pages.flatMap((p) => p.records || []);\n};\n// Short, stable hash of a text (cyrb53), the same one 05's settings.js uses\nconst hash = (str) => {\n  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;\n  for (let i = 0; i < str.length; i++) {\n    const ch = str.charCodeAt(i);\n    h1 = Math.imul(h1 ^ ch, 2654435761);\n    h2 = Math.imul(h2 ^ ch, 1597334677);\n  }\n  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);\n  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);\n  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);\n};\nconst list = (lines) => (lines.length ? lines.map((l) => `- ${l}`).join('\\n') : '(none yet)');\n\n// ---------- source 1: the CV (Google Doc exported as plain text)\nconst cv = String($('Read CV').first().json.data || '').trim();\nif (!cv) throw new Error('The CV Google Doc came back empty');\n\n// ---------- source 2: GitHub, one block per public repo (forks skipped)\nconst readmes = $('Read READMEs').all().map((i) => i.json.data);\n// A repo without a README answers \"Not Found\". Any other error (a rate limit, GitHub down) stops\n// the run: an automatic rebuild without the README would lose the facts it holds\nfor (const r of readmes) {\n  const message = String(r || '').match(/^\\{\\s*\"message\"\\s*:\\s*\"([^\"]*)\"/)?.[1];\n  if (message && message !== 'Not Found') throw new Error(`GitHub did not return a README: ${message}`);\n}\nconst github = $('List repos').all()\n  .map((item, i) => ({ repo: item.json, readme: readmes[i] }))\n  .filter(({ repo }) => repo.name && !repo.fork)\n  .map(({ repo, readme }) => {\n    const hasReadme = typeof readme === 'string' && !readme.startsWith('{\"message\"');\n    return [\n      `### ${repo.name}`,\n      `URL: ${repo.html_url}`,\n      `Description: ${repo.description || '-'}`,\n      `Main language: ${repo.language || '-'}`,\n      `Topics: ${(repo.topics || []).join(', ') || '-'}`,\n      `Last push: ${String(repo.pushed_at || '').slice(0, 10)}`,\n      '',\n      hasReadme ? clip(readme.trim(), 15000) : '(no README)',\n    ].join('\\n');\n  });\n\n// ---------- source 3: the site, homepage + project pages, HTML stripped to text\nconst pageUrls = $('Find site pages').all().map((i) => i.json.url);\nconst site = $('Fetch site pages').all()\n  .map((item, i) => `### ${pageUrls[i]}\\n\\n${clip(htmlToText(item.json.data), 15000)}`);\n\n// ---------- what already exists, so Claude reuses the same names\nconst experienceRows = records('Get experience').filter((r) => r.fields.title);\nconst experienceTitles = experienceRows.map((r) => r.fields.title);\n// The facts of the last build go along: an automatic rebuild must not reword or lose facts\n// that did not change (a rebuild on 2026-12-10 dropped the Nginx fact of the Football project).\n// Their [CV, GitHub] tags are cut off: Plan experience writes them again\nconst untagged = (text) => String(text || '').split('\\n').map((l) => l.replace(/\\s*\\[[^\\]]*\\]\\s*$/, '')).join('\\n').trim();\nconst existingItems = experienceRows\n  .map((r) => `### ${r.fields.title}\\n${untagged(r.fields.achievements) || '(no achievements)'}`).join('\\n\\n');\n// Names only: sending the stored aliases back would make Claude repeat them,\n// mistakes included. Aliases are matched in code (Plan skills, Plan experience).\n// Without the Gap skills: postings ask for them and I do not have them. With their names in the list,\n// Claude gave a course project \"Model deployment to production\" (2026-12-10). A gap that a source\n// really shows later is matched by its name in code (Plan skills).\nconst skillLines = records('Get skills').filter((r) => r.fields.profile_status !== 'Gap').map((r) => r.fields.skill_name).filter(Boolean);\n// Projects that already have their CV text (a draft or one I approved): it is mine, not written again\nconst writtenTitles = records('Get experience').filter((r) => String(r.fields.cv_text || '').trim()).map((r) => r.fields.title);\n\n// ---------- did anything change since the last build? The date of a push is left out:\n// a push that leaves the README as it was changes nothing here\nconst sourcesHash = hash([cv, ...github.map((g) => g.replace(/^Last push: .*$/m, '')).sort(), ...[...site].sort()].join('\\n\\n'));\n\n// ---------- the instructions\nconst system = `You are building a factual inventory of one person's experience and skills. A job-search tool will compare this inventory with job postings and use it to tailor the person's CV, so every fact in it must come from the sources you are given: an invented detail could end up in a CV sent to an employer.\n\nThe sources are the person's CV (a Google Doc), their public GitHub repositories, and their personal website. You also get the experience items, with their achievements, and the skill names that already exist in the database.\n\nExperience items\n- One item per real thing the person did: a project, a job, military service, a degree, a course, an activity. When the same thing appears in several sources (for example a project page on the website and its GitHub repository), merge it into one item.\n- appears_in: every source that mentions the item. This matters because an item missing from the CV is a hidden strength the person may want to add to it.\n- title: if the item is one of the existing items, return its title exactly. Otherwise write a short title the way it would appear on a CV.\n- url: the best public link for the item (a website page or a repository), or an empty string.\n- summary: one or two sentences.\n- achievements: concrete things the person did or achieved in this item, each with the sources that state it. Keep numbers exactly as written. Do not add numbers, technologies, results or responsibilities that no source states; when a source is vague, stay vague. For an existing item, return every existing achievement that a source still states, word for word and one by one, not merged. Correct or leave out only what the sources no longer state, and add what they state and the list misses. The existing list is not a source: each achievement still needs one.\n- skills: the skill_name of each skill this item shows in use.\n\nCV text of a project (cv_heading, cv_bullets)\n- Write it only for an item of type Project that is not on the CV, is not in titles_with_cv_text, and has at least three concrete facts. For every other item return an empty string and an empty list.\n- It is a draft the person reads and approves before any use. Write it exactly in the style of the projects on their CV, whose lines are the model.\n- cv_heading: \"Name | three or four key technologies | grade, team size or similar\", at most 90 characters, without a colon in the name. Leave the last part out when no source states it.\n- cv_bullets: three bullets. Each is one complete sentence that starts with a past-tense verb (Analyzed, Built, Designed, Trained), without \"I\", at most 170 characters, ending with a period. Say what was done and its result or number, in words a recruiter understands: no p-values, no names of internal components. Nothing the sources do not state. For joint work give the team size in the heading.\n\nSkills\n- One entry per skill that the sources show the person using, at the level a job posting would name it: programming and query languages, frameworks and libraries, tools, databases, cloud services, methods (for example regression analysis), domains (for example econometrics), and soft skills.\n- A narrow technique, statistical test, algorithm variant or helper library that a job posting would not name on its own (for example a Hausman test, a mocking library, a specific tree structure) is not a separate skill. Keep it in the achievement text and give the item the broader skill it belongs to (econometrics, software testing, data structures and algorithms). The inventory is compared with job postings, so a skill no posting would ask for only adds noise.\n- skill_name: the common canonical name, such as \"Python\", \"scikit-learn\" or \"SQL\". If the skill is one of the existing skills, return the existing name exactly. The existing names are there so you reuse their spelling, not a list you must keep.\n- aliases: other names for the same skill that appear in the sources, such as abbreviations and spellings (\"EDA\", \"KNN\", \"Docker Compose\"). An alias is a name a job posting might use, never a description of what the person did.\n- category: Language means a programming or query language; Spoken language means a human language such as English.\n- Each skill must appear in the skills list of at least one experience item. Coursework topics belong to the education item.\n- A skill that the sources only list (for example in the skills section of the CV or the website) and that no other item shows in use goes on one item titled exactly \"Listed skills\", with type \"Listed only\". Its appears_in names the sources that list those skills, and its achievements stay empty. Spoken languages go there too. This keeps listed skills in the inventory while making clear that no project shows them.\n\nWrite everything in English, even where a source is in Hebrew.`;\n\nconst userContent = [\n  '<cv>', cv, '</cv>', '',\n  '<github>', github.join('\\n\\n') || '(no public repositories)', '</github>', '',\n  '<website>', site.join('\\n\\n'), '</website>', '',\n  '<existing_experience_items>', existingItems || '(none yet)', '</existing_experience_items>', '',\n  '<titles_with_cv_text>', list(writtenTitles), '</titles_with_cv_text>', '',\n  '<existing_skills>', list(skillLines), '</existing_skills>', '',\n  'Build the inventory from these sources.',\n].join('\\n');\n\n// ---------- the shape of the answer (the API guarantees Claude follows it)\nconst SOURCES = ['CV', 'GitHub', 'Website'];\nconst schema = {\n  type: 'object',\n  additionalProperties: false,\n  required: ['experience', 'skills'],\n  properties: {\n    experience: {\n      type: 'array',\n      items: {\n        type: 'object',\n        additionalProperties: false,\n        required: ['title', 'type', 'appears_in', 'url', 'summary', 'achievements', 'skills', 'cv_heading', 'cv_bullets'],\n        properties: {\n          title: { type: 'string' },\n          type: { type: 'string', enum: ['Project', 'Job', 'Military', 'Education', 'Activity', 'Listed only'] },\n          appears_in: { type: 'array', items: { type: 'string', enum: SOURCES }, description: 'Every source that mentions this item' },\n          url: { type: 'string', description: 'Best public link, or an empty string' },\n          summary: { type: 'string' },\n          achievements: {\n            type: 'array',\n            items: {\n              type: 'object',\n              additionalProperties: false,\n              required: ['text', 'sources'],\n              properties: {\n                text: { type: 'string' },\n                sources: { type: 'array', items: { type: 'string', enum: SOURCES }, description: 'The sources that state this achievement' },\n              },\n            },\n          },\n          skills: { type: 'array', items: { type: 'string' }, description: 'skill_name of each skill this item shows in use' },\n          cv_heading: { type: 'string', description: 'Only for a project that needs a CV text, otherwise an empty string' },\n          cv_bullets: { type: 'array', items: { type: 'string' } },\n        },\n      },\n    },\n    skills: {\n      type: 'array',\n      items: {\n        type: 'object',\n        additionalProperties: false,\n        required: ['skill_name', 'aliases', 'category'],\n        properties: {\n          skill_name: { type: 'string' },\n          aliases: { type: 'array', items: { type: 'string' } },\n          category: { type: 'string', enum: ['Language', 'Framework', 'Tool', 'Database', 'Cloud', 'Method', 'Domain', 'Soft skill', 'Spoken language'] },\n        },\n      },\n    },\n  },\n};\n\nconst body = {\n  model: settings.model,\n  max_tokens: 24000,\n  // If Claude declines, the API re-runs the request on a fallback model (beta header in Ask Claude)\n  fallbacks: 'default',\n  system,\n  messages: [{ role: 'user', content: userContent }],\n  output_config: { format: { type: 'json_schema', schema } },\n};\n\nreturn [{\n  json: {\n    body,\n    sources_hash: sourcesHash,\n    stats: {\n      cv_chars: cv.length,\n      repos: github.length,\n      site_pages: site.length,\n      existing_experience: experienceTitles.length,\n      existing_skills: skillLines.length,\n      approx_input_tokens: Math.round((system.length + userContent.length) / 4),\n    },\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2752,
+        0
+      ],
+      "id": "26b21d1a-0e52-56f5-b4ee-473a57754e1b",
+      "name": "Build request"
+    },
+    {
+      "parameters": {
+        "jsCode": "// The weekly run continues to Claude only when the CV, a README or the site changed since\n// the last build. A run by hand always rebuilds.\nconst { sources_hash } = $input.first().json;\nconst same = sources_hash === $('Check user').first().json.sources_hash;\nreturn $('Every Sunday').isExecuted && same ? [] : [$input.first()];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2864,
+        160
+      ],
+      "id": "ace18103-3992-529a-ad46-ad05c573d499",
+      "name": "Something new"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "anthropicApi",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2026-10-21"
+            },
+            {
+              "name": "anthropic-beta",
+              "value": "server-side-fallback-2026-07-01"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2976,
+        0
+      ],
+      "id": "deb6990c-0b25-5d1f-97b5-1261c9bb5917",
+      "name": "Ask Claude",
+      "credentials": {
+        "anthropicApi": {
+          "id": "qLrtEjMls0zyi1Wy",
+          "name": "Anthropic account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Checks that Claude finished properly, reads the JSON answer, and computes the cost.\nconst res = $input.first().json;\n\nif (res.stop_reason === 'refusal') {\n  throw new Error(`Claude declined the request: ${JSON.stringify(res.stop_details || {})}`);\n}\nif (res.stop_reason === 'max_tokens') {\n  throw new Error('The answer was cut off (max_tokens). Raise max_tokens in Build request.');\n}\nif (res.stop_reason !== 'end_turn') {\n  throw new Error(`Unexpected stop_reason: ${res.stop_reason}`);\n}\n\nconst text = (res.content || []).find((block) => block.type === 'text')?.text;\nif (!text) throw new Error('The answer has no text block');\nconst inventory = JSON.parse(text);\n\n// Sonnet 5.5: $2 per million input tokens, $10 per million output tokens (thinking counts as output)\nconst usage = res.usage || {};\nconst cost = ((usage.input_tokens || 0) * 2 + (usage.output_tokens || 0) * 10) / 1e6;\nconst fellBack = (res.content || []).some((block) => block.type === 'fallback');\n\nreturn [{\n  json: {\n    model: res.model,\n    fell_back: fellBack,\n    usage,\n    cost_usd: Math.round(cost * 10000) / 10000,\n    inventory,\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3200,
+        0
+      ],
+      "id": "5b471135-c6a7-58a6-9527-bfe6bc936fa9",
+      "name": "Check answer"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Decides which Skills rows to create and which to update.\n// Every existing row follows the latest sources.\n// Output = one Airtable request per item, up to 10 records each.\nconst settings = $('Settings').first().json;\nconst user = $('Check user').first().json;\nconst { inventory } = $('Check answer').first().json;\nconst existing = $('Get skills').all().flatMap((i) => i.json.records || []);\n\nconst key = (s) => String(s || '').trim().toLowerCase();\nconst splitAliases = (s) => String(s || '').split(',').map((a) => a.trim()).filter(Boolean);\n\n// Existing rows, found by name or by any alias\nconst rowByKey = {};\nfor (const row of existing) {\n  rowByKey[key(row.fields.skill_name)] = row;\n  for (const alias of splitAliases(row.fields.aliases)) rowByKey[key(alias)] ??= row;\n}\n\n// Only skills that some experience item uses (keep the spelling Claude used)\nconst usedNames = {};\nfor (const item of inventory.experience) {\n  for (const name of item.skills) usedNames[key(name)] ??= name.trim();\n}\n\nconst creates = [];\nconst updates = [];\nconst done = new Set();\nconst consider = (name, aliases, category) => {\n  const k = key(name);\n  if (done.has(k) || !usedNames[k]) return;\n  done.add(k);\n  const row = rowByKey[k];\n  if (!row) {\n    const fields = { skill_name: name.trim(), aliases: aliases.join(', '), user: [user.record_id] };\n    if (category) fields.category = category;\n    creates.push({ fields });\n    return;\n  }\n  if (done.has(row.id)) return;\n  done.add(row.id);\n  // Aliases follow the latest answer\n  const fresh = [...new Set(aliases.map((a) => a.trim()))].filter((a) => a && key(a) !== key(row.fields.skill_name));\n  const fields = { aliases: fresh.join(', ') };\n  if (category) fields.category = category;\n  if (fields.aliases !== (row.fields.aliases || '') || (category && category !== row.fields.category)) {\n    updates.push({ id: row.id, fields });\n  }\n};\n\nfor (const skill of inventory.skills) consider(skill.skill_name, skill.aliases, skill.category);\n// A skill an item uses but Claude left out of the skills list: create it without a category\nfor (const [k, name] of Object.entries(usedNames)) if (!done.has(k)) consider(name, [], null);\n\nconst url = `https://api.airtable.com/v0/${settings.base_id}/${encodeURIComponent('Skills')}`;\nconst inTens = (rows) => Array.from({ length: Math.ceil(rows.length / 10) }, (_, i) => rows.slice(i * 10, i * 10 + 10));\nreturn [\n  ...inTens(creates).map((records) => ({ json: { method: 'POST', url, body: { records, typecast: true } } })),\n  ...inTens(updates).map((records) => ({ json: { method: 'PATCH', url, body: { records, typecast: true } } })),\n];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3488,
+        0
+      ],
+      "id": "ac3b2f09-9120-5a77-b086-e53aa8d430fb",
+      "name": "Plan skills"
+    },
+    {
+      "parameters": {
+        "method": "={{ $json.method }}",
+        "url": "={{ $json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 300
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        3712,
+        0
+      ],
+      "id": "b47bc2ff-c6cb-59d8-b708-0a8570ac08a2",
+      "name": "Write skills",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{ $('Settings').first().json.base_id }}/Skills",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "filterByFormula",
+              "value": "={{ $('Check user').first().json.user_filter }}"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "offset",
+                    "value": "={{ $response.body.offset }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body.offset }}",
+              "limitPagesFetched": true,
+              "maxRequests": 50
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        3488,
+        240
+      ],
+      "id": "fb431d59-42d8-587f-9fbe-66c564f8cb6b",
+      "name": "Read skills again",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Decides which Experience rows to create and which to update, and links\n// each one to its skills (read again, so skills created a moment ago are included).\n// Every existing row follows the latest sources: fix facts in the CV or site, not here.\n// The exception is cv_text: a draft is written once, into an empty field; after that the text\n// and cv_approved are mine and never overwritten.\nconst settings = $('Settings').first().json;\nconst user = $('Check user').first().json;\nconst { inventory } = $('Check answer').first().json;\nconst existing = $('Get experience').first().json.records || [];\n// Every page of Skills (the node reads all pages, one item per page)\nconst skillsBody = { records: $input.all().flatMap((i) => i.json.records || []) };\n\nconst key = (s) => String(s || '').trim().toLowerCase();\nconst splitAliases = (s) => String(s || '').split(',').map((a) => a.trim()).filter(Boolean);\n\nconst skillId = {};\nfor (const row of skillsBody.records || []) {\n  skillId[key(row.fields.skill_name)] = row.id;\n  for (const alias of splitAliases(row.fields.aliases)) skillId[key(alias)] ??= row.id;\n}\nconst rowByTitle = Object.fromEntries(existing.map((row) => [key(row.fields.title), row]));\n\nconst creates = [];\nconst updates = [];\nconst done = new Set();\nfor (const item of inventory.experience) {\n  const k = key(item.title);\n  if (done.has(k)) continue;\n  done.add(k);\n  const row = rowByTitle[k];\n\n  const fields = {\n    type: item.type,\n    appears_in: item.appears_in,\n    summary: item.summary,\n    achievements: item.achievements.map((a) => `- ${a.text} [${a.sources.join(', ')}]`).join('\\n'),\n    skills_used: [...new Set(item.skills.map((name) => skillId[key(name)]).filter(Boolean))],\n  };\n  // An empty answer never erases a link that is already there\n  if (item.url) fields.url = item.url;\n  const bullets = (item.cv_bullets || []).map((b) => b.trim()).filter(Boolean);\n  if (item.type === 'Project' && !item.appears_in.includes('CV') && item.cv_heading && bullets.length >= 2\n    && !String(row?.fields.cv_text || '').trim()) {\n    fields.cv_text = [item.cv_heading.trim(), ...bullets.map((b) => `* ${b}`)].join('\\n');\n  }\n\n  if (row) updates.push({ id: row.id, fields });\n  else creates.push({ fields: { title: item.title.trim(), ...fields, user: [user.record_id] } });\n}\n\nconst url = `https://api.airtable.com/v0/${settings.base_id}/${encodeURIComponent('Experience')}`;\nconst inTens = (rows) => Array.from({ length: Math.ceil(rows.length / 10) }, (_, i) => rows.slice(i * 10, i * 10 + 10));\nreturn [\n  ...inTens(creates).map((records) => ({ json: { method: 'POST', url, body: { records, typecast: true } } })),\n  ...inTens(updates).map((records) => ({ json: { method: 'PATCH', url, body: { records, typecast: true } } })),\n];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3712,
+        240
+      ],
+      "id": "a86eeb4a-65ec-52fa-8393-c33ebed965c2",
+      "name": "Plan experience"
+    },
+    {
+      "parameters": {
+        "method": "={{ $json.method }}",
+        "url": "={{ $json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 300
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        3936,
+        240
+      ],
+      "id": "2d387c9f-b6a3-55b4-8847-9902de3c145b",
+      "name": "Write experience",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{ $('Settings').first().json.base_id }}/Skills",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "filterByFormula",
+              "value": "={{ $('Check user').first().json.user_filter }}"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "offset",
+                    "value": "={{ $response.body.offset }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body.offset }}",
+              "limitPagesFetched": true,
+              "maxRequests": 50
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        3488,
+        480
+      ],
+      "id": "81e923a3-ec77-584e-8053-c5350cb1223b",
+      "name": "Read skills after writes",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Finds skills that nothing uses any more: no experience item proves them,\n// no job posting requires them, no weekly demand row counts them, and they\n// have no learning plan. Such a row holds no information, so deleting it\n// loses nothing. Output = one delete request per 10 rows.\nconst settings = $('Settings').first().json;\n// Every page of Skills (the node reads all pages, one item per page)\nconst body = { records: $input.all().flatMap((i) => i.json.records || []) };\n\n// Airtable leaves empty fields out of the answer\nconst isEmpty = (v) => v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0);\nconst USED_IF_FILLED = ['proven_by', 'requirements', 'weekly_demand', 'learning_status', 'learning_topics', 'mini_project', 'resources'];\nconst unused = (body.records || []).filter((row) => USED_IF_FILLED.every((f) => isEmpty(row.fields[f])));\n\nconst base = `https://api.airtable.com/v0/${settings.base_id}/${encodeURIComponent('Skills')}`;\nconst inTens = (rows) => Array.from({ length: Math.ceil(rows.length / 10) }, (_, i) => rows.slice(i * 10, i * 10 + 10));\nreturn inTens(unused).map((rows) => ({\n  json: {\n    names: rows.map((r) => r.fields.skill_name),\n    url: `${base}?${rows.map((r) => `records%5B%5D=${r.id}`).join('&')}`,\n  },\n}));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3712,
+        480
+      ],
+      "id": "94314870-9cb3-58ea-8f42-5dbc18529e68",
+      "name": "Plan cleanup"
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "={{ $json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 300
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        3936,
+        480
+      ],
+      "id": "f6a0b139-425c-5abe-a858-85a150b0baab",
+      "name": "Delete unused skills",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// One readable summary of the run: cost, what changed, and what to review.\nconst answer = $('Check answer').first().json;\nconst inv = answer.inventory;\nconst key = (s) => String(s || '').trim().toLowerCase();\n\n// A Plan node that produced no requests counts as zero\nconst planned = (node) => {\n  try { return $(node).all().map((i) => i.json); } catch { return []; }\n};\nconst tally = (requests) => ({\n  created: requests.filter((r) => r.method === 'POST').reduce((n, r) => n + r.body.records.length, 0),\n  updated: requests.filter((r) => r.method === 'PATCH').reduce((n, r) => n + r.body.records.length, 0),\n});\n\nconst experienceRows = $('Get experience').first().json.records || [];\nconst returnedTitles = new Set(inv.experience.map((e) => key(e.title)));\nconst existingTitles = new Set(experienceRows.map((r) => key(r.fields.title)));\n// The CV texts drafted in this run, with their titles (an update holds only the row's id)\nconst titleOf = Object.fromEntries(experienceRows.map((r) => [r.id, r.fields.title]));\nconst drafts = planned('Plan experience').flatMap((r) => r.body.records)\n  .filter((r) => r.fields.cv_text)\n  .map((r) => ({ title: r.fields.title || titleOf[r.id], cv_text: r.fields.cv_text }));\n\nreturn [{\n  json: {\n    model: answer.model,\n    fell_back: answer.fell_back,\n    cost_usd: answer.cost_usd,\n    tokens: { input: answer.usage.input_tokens, output: answer.usage.output_tokens },\n    experience: tally(planned('Plan experience')),\n    skills: { ...tally(planned('Plan skills')), deleted_unused: planned('Plan cleanup').flatMap((r) => r.names) },\n    hidden_strengths: inv.experience.filter((e) => !e.appears_in.includes('CV')).map((e) => e.title),\n    listed_only: inv.experience.filter((e) => e.type === 'Listed only').flatMap((e) => e.skills),\n    new_items: inv.experience.map((e) => e.title).filter((t) => !existingTitles.has(key(t))),\n    cv_text_drafts: drafts,\n    in_airtable_but_not_in_sources: experienceRows.map((r) => r.fields.title).filter((t) => !returnedTitles.has(key(t))),\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3488,
+        720
+      ],
+      "id": "f719acdf-aa3d-5cae-b126-9240287514b1",
+      "name": "Summary"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://api.airtable.com/v0/{{ $('Settings').first().json.base_id }}/Users/{{ $('Check user').first().json.record_id }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ fields: { sources_hash: $('Build request').first().json.sources_hash } }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        3712,
+        720
+      ],
+      "id": "94cf4936-62a2-5e29-9738-0fc6bf4e8871",
+      "name": "Save sources hash",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// The Telegram message after a rebuild: what is new, and the CV texts that wait for my approval.\n// Sent as HTML, so every text from outside is escaped.\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst s = $('Summary').first().json;\nconst lines = ['<b>Profile rebuilt</b>',\n  $('Every Sunday').isExecuted ? 'Your CV, GitHub or site changed since the last build.' : 'Run by hand.'];\nif (s.new_items.length) lines.push('', '<b>New</b>', ...s.new_items.map((t) => `• ${esc(t)}`));\nfor (const d of s.cv_text_drafts) {\n  const [heading, ...bullets] = d.cv_text.split('\\n');\n  lines.push('', `<b>CV text to approve: ${esc(d.title)}</b>`, esc(heading), ...bullets.map((b) => esc(b.replace(/^\\* /, '• '))));\n}\nif (s.cv_text_drafts.length) {\n  lines.push('', 'A project can appear on a tailored CV only after you approve its text: Airtable → Experience → edit cv_text if needed → tick cv_approved.');\n}\nif (s.in_airtable_but_not_in_sources.length) {\n  lines.push('', '<b>In Airtable, no longer in the sources</b>', ...s.in_airtable_but_not_in_sources.map((t) => `• ${esc(t)}`));\n}\nlines.push('', `Cost of this run: $${s.cost_usd.toFixed(3)}`);\n\n// Telegram allows 4096 characters per message: cut whole lines, never inside a tag\nlet text = '';\nfor (const line of lines) {\n  if (text.length + line.length + 1 > 4000) { text += '\\n[...]'; break; }\n  text += (text ? '\\n' : '') + line;\n}\nreturn [{ json: { text } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3936,
+        720
+      ],
+      "id": "0dd6c868-a8f0-5eaf-a70d-ab5a20d22a26",
+      "name": "Build message"
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "chatId": "={{ $('Check user').first().json.chat_id }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        4160,
+        720
+      ],
+      "id": "ccffcd42-6d63-56b0-b42b-23d1680e15e8",
+      "name": "Send message",
+      "credentials": {
+        "telegramApi": {
+          "id": "JRUSc8S1S2c7RzW2",
+          "name": "Telegram - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "content": "## 1 · Gather the sources\nMy Users row → CV (Google Drive) → GitHub repos + READMEs → my site → what Airtable already has",
+        "height": 560,
+        "width": 2680,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -200
+      ],
+      "id": "d423cdfd-9eaa-5d1d-a519-2149135d6d6c",
+      "name": "1 · Gather the sources"
+    },
+    {
+      "parameters": {
+        "content": "## 2 · Ask Claude\nOne request with all sources + a JSON schema for the answer.\nEvery Sunday: only if a source changed",
+        "height": 560,
+        "width": 680,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2672,
+        -200
+      ],
+      "id": "16c4ae36-f373-5248-8195-e7f55364e9bf",
+      "name": "2 · Ask Claude"
+    },
+    {
+      "parameters": {
+        "content": "## 3 · Write to Airtable\nTop to bottom: skills first, then experience linked to them,\nthen delete skills nothing uses, then a summary and a Telegram message.",
+        "height": 1100,
+        "width": 960,
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3408,
+        -200
+      ],
+      "id": "6560d82a-53aa-548e-bfbc-8b199dc613e4",
+      "name": "3 · Write to Airtable"
+    }
+  ],
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Get user",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get user": {
+      "main": [
+        [
+          {
+            "node": "Check user",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check user": {
+      "main": [
+        [
+          {
+            "node": "Read CV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read CV": {
+      "main": [
+        [
+          {
+            "node": "List repos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List repos": {
+      "main": [
+        [
+          {
+            "node": "Read READMEs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read READMEs": {
+      "main": [
+        [
+          {
+            "node": "Fetch homepage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch homepage": {
+      "main": [
+        [
+          {
+            "node": "Find site pages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find site pages": {
+      "main": [
+        [
+          {
+            "node": "Fetch site pages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch site pages": {
+      "main": [
+        [
+          {
+            "node": "Get experience",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get experience": {
+      "main": [
+        [
+          {
+            "node": "Get skills",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get skills": {
+      "main": [
+        [
+          {
+            "node": "Build request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build request": {
+      "main": [
+        [
+          {
+            "node": "Something new",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Something new": {
+      "main": [
+        [
+          {
+            "node": "Ask Claude",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Claude": {
+      "main": [
+        [
+          {
+            "node": "Check answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every Sunday": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summary": {
+      "main": [
+        [
+          {
+            "node": "Save sources hash",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save sources hash": {
+      "main": [
+        [
+          {
+            "node": "Build message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build message": {
+      "main": [
+        [
+          {
+            "node": "Send message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check answer": {
+      "main": [
+        [
+          {
+            "node": "Plan skills",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Read skills again",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Read skills after writes",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan skills": {
+      "main": [
+        [
+          {
+            "node": "Write skills",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read skills again": {
+      "main": [
+        [
+          {
+            "node": "Plan experience",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan experience": {
+      "main": [
+        [
+          {
+            "node": "Write experience",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read skills after writes": {
+      "main": [
+        [
+          {
+            "node": "Plan cleanup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan cleanup": {
+      "main": [
+        [
+          {
+            "node": "Delete unused skills",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "timezone": "Asia/Jerusalem",
+    "errorWorkflow": "errAlert90Notify"
+  },
+  "active": false,
+  "pinData": {},
+  "tags": []
+}

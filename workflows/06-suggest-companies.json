@@ -1,0 +1,723 @@
+{
+  "id": "suggestCompany06",
+  "name": "06 - suggest companies",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "bad85e1b-93bb-559b-978b-adb4b96f4210",
+      "name": "Run by hand"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "months",
+              "triggerAtDayOfMonth": 1,
+              "triggerAtHour": 12
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        200
+      ],
+      "id": "f505919d-7992-5a19-ba93-2ebebcd033f7",
+      "name": "Every month"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Settings for this workflow\nreturn [{ json: {\n  \"base_id\": \"YOUR_AIRTABLE_BASE_ID\",\n  \"user_id\": \"jonathan\",\n  \"model_sonnet\": \"claude-sonnet-5-5\",\n  \"model_haiku\": \"claude-haiku-5-5\",\n  \"how_many\": 60\n} }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "8b58a983-f7d6-5f7d-b707-cbd091ec34b1",
+      "name": "Settings"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{ $('Settings').first().json.base_id }}/Users",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        448,
+        0
+      ],
+      "id": "aeaba4f8-b918-5b4b-b631-86e30f1a5e28",
+      "name": "Get user",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// My Users row: where the CV is, which chat gets the answer, and a filter for my rows\nconst { user_id } = $('Settings').first().json;\nconst row = ($input.first().json.records || []).find((r) => r.fields.user_id === user_id);\nif (!row) throw new Error(`No Users row with user_id \"${user_id}\"`);\nconst doc = String(row.fields.cv_doc_id || '').match(/\\/d\\/([\\w-]+)/);\nconst chat = String(row.fields.telegram_chat_id || '').trim();\nif (!chat) throw new Error('telegram_chat_id is empty');\nreturn [{ json: {\n  record_id: row.id,\n  cv_doc_id: doc ? doc[1] : String(row.fields.cv_doc_id).trim(),\n  chat_id: chat,\n  user_filter: `FIND(\",${user_id},\", \",\" & ARRAYJOIN({user}, \",\") & \",\")`,\n} }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ],
+      "id": "4148a130-3c20-5941-8920-268f1bfb92b4",
+      "name": "Check user"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://www.googleapis.com/drive/v3/files/{{ $('Check user').first().json.cv_doc_id }}/export",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "mimeType",
+              "value": "text/plain"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        896,
+        0
+      ],
+      "id": "26a11f33-771b-57fc-9150-6a9c04ac5442",
+      "name": "Read CV",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "tauAoQoOcjZJ56FI",
+          "name": "Google Drive - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turns the plain text of \"CV - master\" into the CV model that Render HTML draws.\n// The same model will later come from Claude for a tailored CV.\n//   Line 1 = name, then contact lines until the first heading.\n//   A heading is a line in capitals. \"* \" starts a bullet. \"a | b | c\" starts an item.\n//   \"Label: text\" lines (skills, activities, languages) become bold-label lines.\nconst text = String($input.first().json.data || '').replace(/\\r/g, '');\nconst lines = text.split('\\n').map((l) => l.trim()).filter(Boolean);\nconst isHeading = (l) => /^[A-Z][A-Z &]+$/.test(l);\nconst labelOf = (part) => part.match(/^([^:|]{2,40}):\\s+(.*)$/);\n\nconst [name, ...rest] = lines;\nconst contact = [];\nlet i = 0;\nwhile (i < rest.length && !isHeading(rest[i])) contact.push(rest[i++]);\n\nconst sections = [];\nlet section = null;\nlet item = null;\nfor (; i < rest.length; i++) {\n  const line = rest[i];\n  if (isHeading(line)) {\n    section = { title: line, blocks: [] };\n    sections.push(section);\n    item = null;\n    continue;\n  }\n  const bullet = line.match(/^[*•-]\\s+(.*)$/);\n  if (bullet) {\n    if (!item) { item = { type: 'item', heading: '', lines: [], bullets: [] }; section.blocks.push(item); }\n    item.bullets.push(bullet[1]);\n    continue;\n  }\n  if (line.includes(' | ') && !labelOf(line)) {\n    item = { type: 'item', heading: line, lines: [], bullets: [] };\n    section.blocks.push(item);\n    continue;\n  }\n  if (item) { item.lines.push(line); continue; }\n  const pairs = line.split(' | ').map(labelOf);\n  if (pairs.every(Boolean)) {\n    section.blocks.push({ type: 'labeled', pairs: pairs.map(([, label, value]) => ({ label, text: value })) });\n    continue;\n  }\n  section.blocks.push({ type: 'paragraph', text: line });\n}\n\nreturn [{ json: { cv: { name, contact, sections } } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        0
+      ],
+      "id": "e15ea770-7b85-5dc5-a6ea-d8159620438f",
+      "name": "Parse CV"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{ $('Settings').first().json.base_id }}/Experience",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "filterByFormula",
+              "value": "={{ $('Check user').first().json.user_filter }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1344,
+        0
+      ],
+      "id": "dd7c9605-0a3d-563f-b517-0af77270679a",
+      "name": "Get experience",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{ $('Settings').first().json.base_id }}/Skills",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "filterByFormula",
+              "value": "={{ $('Check user').first().json.user_filter }}"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "offset",
+                    "value": "={{ $response.body.offset }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body.offset }}",
+              "limitPagesFetched": true,
+              "maxRequests": 50
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1568,
+        0
+      ],
+      "id": "824fbccc-1a1e-5620-98fb-dab262f82697",
+      "name": "Get skills",
+      "executeOnce": true,
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Puts my verified facts into one numbered list that both Claude calls use, so every\n// CV line can name its source and the check can look the source up:\n//   E3      = experience item 3 (title, type, link, summary)\n//   E3.A2   = achievement 2 of item 3\n//   C14     = line 14 of CV - master (dates, degree, contact: facts the inventory does not keep)\nconst records = (node) => {\n  // Every page of the list (100 rows each): the node reads all pages, one item per page\n  const pages = $(node).all().map((i) => i.json);\n  if (pages[pages.length - 1]?.offset) throw new Error(`${node}: more than 50 pages, raise the page limit`);\n  return pages.flatMap((p) => p.records || []);\n};\n\n// Skills with evidence only. A Gap skill (added by an earlier /tailor) is a skill I do NOT have.\nconst skillRows = records('Get skills');\nconst skills = skillRows\n  .filter((r) => r.fields.skill_name && r.fields.profile_status !== 'Gap')\n  .map((r) => ({\n    record_id: r.id,\n    name: r.fields.skill_name.trim(),\n    aliases: String(r.fields.aliases || '').split(',').map((a) => a.trim()).filter(Boolean),\n    category: r.fields.category || '',\n    status: r.fields.profile_status || '',\n  }));\nconst skillName = Object.fromEntries(skillRows.map((r) => [r.id, r.fields.skill_name]));\n\nconst typeOrder = { Education: 0, Job: 1, Project: 2, Military: 3, Activity: 4, 'Listed only': 5 };\nconst experience = records('Get experience')\n  .filter((r) => r.fields.title)\n  .sort((a, b) => (typeOrder[a.fields.type] ?? 9) - (typeOrder[b.fields.type] ?? 9) || a.fields.title.localeCompare(b.fields.title))\n  .map((r, i) => {\n    const id = `E${i + 1}`;\n    const achievements = String(r.fields.achievements || '').split('\\n')\n      .map((l) => l.trim()).filter((l) => l.startsWith('- '))\n      .map((l, j) => {\n        const m = l.slice(2).match(/^(.*?)\\s*\\[([^\\]]*)\\]$/);\n        return { id: `${id}.A${j + 1}`, text: (m ? m[1] : l.slice(2)).trim(), sources: m ? m[2] : '' };\n      });\n    return {\n      id,\n      record_id: r.id,\n      title: r.fields.title.trim(),\n      type: r.fields.type || '',\n      appears_in: (r.fields.appears_in || []).join(', '),\n      url: r.fields.url || '',\n      summary: String(r.fields.summary || '').trim(),\n      achievements,\n      skills: (r.fields.skills_used || []).map((sid) => skillName[sid]).filter(Boolean),\n      // How I approved this project to be written on a tailored CV\n      cv_text: String(r.fields.cv_text || '').trim(),\n      cv_approved: Boolean(r.fields.cv_approved),\n    };\n  });\n\nconst cvText = String($('Read CV').first().json.data || '').replace(/\\r/g, '');\nconst cvLines = cvText.split('\\n').map((l) => l.trim()).filter(Boolean)\n  .map((text, i) => ({ id: `C${i + 1}`, text }));\n\n// ---------- the same facts as text for the prompts\nfor (const e of experience) e.text = [\n  `[${e.id}] ${e.title} (type: ${e.type}; appears in: ${e.appears_in || '-'}${e.url ? `; link: ${e.url}` : ''})`,\n  `  Summary: ${e.summary || '-'}`,\n  ...e.achievements.map((a) => `  [${a.id}] ${a.text}${a.sources ? ` (source: ${a.sources})` : ''}`),\n  `  Skills shown: ${e.skills.join(', ') || '-'}`,\n].join('\\n');\nconst expText = experience.map((e) => e.text).join('\\n\\n');\nconst skillText = skills.map((s) => `- ${s.name} (${s.category}; ${s.status}${s.aliases.length ? `; also called: ${s.aliases.join(', ')}` : ''})`).join('\\n');\nconst cvLineText = cvLines.map((l) => `[${l.id}] ${l.text}`).join('\\n');\n\nreturn [{\n  json: {\n    experience,\n    skills,\n    // The CV's TECHNICAL SKILLS section: spoken languages have their own LANGUAGES section,\n    // and soft skills (troubleshooting, leadership) are shown by the bullets, not listed\n    cv_skill_names: skills.filter((s) => !['Spoken language', 'Soft skill'].includes(s.category)).map((s) => s.name),\n    cv_lines: cvLines,\n    prompt_text: {\n      experience: expText,\n      skills: skillText,\n      cv: cvLineText,\n    },\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1792,
+        0
+      ],
+      "id": "8d0dd7d8-c019-5fe8-85cf-a246deb80b55",
+      "name": "Build inventory"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{ $('Settings').first().json.base_id }}/Target%20Companies",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "filterByFormula",
+              "value": "={{ $('Check user').first().json.user_filter }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2016,
+        0
+      ],
+      "id": "b3962329-c3f6-5c73-adb9-1bb148f2e1d0",
+      "name": "Get companies",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Claude call (Sonnet): Israeli tech companies that fit my profile and hire students.\n// Claude also guesses each company's name on the public job boards; code checks every guess next,\n// so a company Claude remembers wrongly (closed, renamed, another board) is simply not kept.\nconst settings = $('Settings').first().json;\nconst inv = $('Build inventory').first().json;\nconst body = $('Get companies').first().json;\nif (body.offset) throw new Error('Target Companies has more than 100 rows, Get companies needs paging');\n// Every company already listed, active or not: one I unticked is never suggested again\nconst known = (body.records || []).map((r) => r.fields.company_name).filter(Boolean);\n\nconst profile = inv.experience\n  .filter((e) => e.type !== 'Listed only')\n  .map((e) => `- ${e.title} (${e.type}): ${e.skills.join(', ') || '-'}`)\n  .join('\\n');\nconst skills = inv.skills.map((s) => s.name).join(', ');\n\nconst system = `You help a student find employers for a job-search tool. Suggest real technology companies that have offices or R&D in Israel and that hire students (student positions or internships) in roles that fit this person's projects and skills: for example data analysis, data science, BI, machine learning, software development, QA automation and information systems. Prefer companies that are known to hire students in Israel and that are still active. Mix sizes: large companies, growing scale-ups and smaller startups.\n\nFor each company:\n- name: the company's common name.\n- reason: one sentence that ties the company to this person's projects or skills (name them).\n- board_guesses: the names the company is most likely to use on public job boards, as they appear in the board address (for example \"similarweb\" in job-boards.greenhouse.io/similarweb). Give up to 3 guesses for greenhouse, lever and smartrecruiters each; leave a list empty when you have no idea. Guesses are checked automatically, so a wrong guess costs nothing.\n\nDo not suggest any company in the \"already listed\" list. Return exactly ${settings.how_many} companies.`;\n\nconst userContent = [\n  '<projects_and_experience>', profile, '</projects_and_experience>', '',\n  '<skills>', skills, '</skills>', '',\n  '<already_listed>', known.join(', ') || '(none)', '</already_listed>', '',\n  'Suggest the companies.',\n].join('\\n');\n\nconst guesses = { type: 'array', items: { type: 'string' } };\nconst schema = {\n  type: 'object',\n  additionalProperties: false,\n  required: ['companies'],\n  properties: {\n    companies: {\n      type: 'array',\n      items: {\n        type: 'object',\n        additionalProperties: false,\n        required: ['name', 'reason', 'board_guesses'],\n        properties: {\n          name: { type: 'string' },\n          reason: { type: 'string' },\n          board_guesses: {\n            type: 'object',\n            additionalProperties: false,\n            required: ['greenhouse', 'lever', 'smartrecruiters'],\n            properties: { greenhouse: guesses, lever: guesses, smartrecruiters: guesses },\n          },\n        },\n      },\n    },\n  },\n};\n\nreturn [{\n  json: {\n    known,\n    body: {\n      model: settings.model_sonnet,\n      max_tokens: 16000,\n      fallbacks: 'default',\n      system,\n      messages: [{ role: 'user', content: userContent }],\n      output_config: { format: { type: 'json_schema', schema } },\n    },\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        0
+      ],
+      "id": "e2aef904-8355-5acd-813c-c66db173ea02",
+      "name": "Build suggest request"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "anthropicApi",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2026-10-21"
+            },
+            {
+              "name": "anthropic-beta",
+              "value": "server-side-fallback-2026-07-01"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2464,
+        0
+      ],
+      "id": "6e5ba5fc-979c-5f19-8cbb-93f569b683d4",
+      "name": "Ask Sonnet: suggest",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "anthropicApi": {
+          "id": "qLrtEjMls0zyi1Wy",
+          "name": "Anthropic account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ---------- Job boards (shared by 06 - suggest companies and 07 - collect postings)\n// Public job lists, no key or token: Greenhouse, Lever and SmartRecruiters through their public\n// APIs, Comeet through the company's public careers page (never Comeet's token).\n// board_slug in Target Companies: the company's name on the board; for Comeet \"slug/uid\".\n\nconst ISRAEL = /israel|tel[\\s-]?aviv|herzliy|haifa|jerusalem|ramat[\\s-]?gan|petah[\\s-]?tik|petach[\\s-]?tik|netanya|be'?er[\\s-]?sheva|beersheba|yokneam|ra'?anana|rehovot|hod[\\s-]?hasharon|kfar[\\s-]?saba|caesarea|or[\\s-]?yehuda|bnei[\\s-]?brak|holon|rishon|airport[\\s-]?city|modi'?in|givatayim|ness[\\s-]?ziona|rosh[\\s-]?ha'?ayin|ישראל|תל[\\s-]?אביב|חיפה|ירושלים|הרצליה|רמת[\\s-]?גן|פתח[\\s-]?תקווה|נתניה|באר[\\s-]?שבע|יקנעם|רעננה|רחובות/i;\n// \"IL\" and \"ISR\" alone also mean Israel, but not next to the US: \"Chicago, IL / US\" is Illinois\nconst inIsrael = (location) => ISRAEL.test(location) || (/\\b(il|isr)\\b/i.test(location) && !/\\b(us|usa|united states)\\b/i.test(location));\n// Student and intern roles only\nconst STUDENT = /\\bstudent|\\bintern\\b|\\binterns\\b|internship|סטודנט|סטודנטית|משרת\\s*סטודנט|מתמח/i;\n\nconst BOARD_KINDS = ['Greenhouse', 'Lever', 'SmartRecruiters', 'Comeet'];\n\n// The public list of a board's open jobs\nfunction boardListUrl(board, slug, withText = false) {\n  const s = encodeURIComponent(String(slug).trim());\n  if (board === 'Greenhouse') return `https://boards-api.greenhouse.io/v1/boards/${s}/jobs${withText ? '?content=true' : ''}`;\n  if (board === 'Lever') return `https://api.lever.co/v0/postings/${s}?mode=json`;\n  if (board === 'SmartRecruiters') return `https://api.smartrecruiters.com/v1/companies/${s}/postings?limit=100`;\n  if (board === 'Comeet') {\n    const [name, uid] = String(slug).split('/');\n    return `https://www.comeet.com/jobs/${encodeURIComponent(name)}/${encodeURIComponent(uid)}`;\n  }\n  throw new Error(`Unknown job board: ${board}`);\n}\n\n// A data block a Comeet page puts in a script: NAME = {...}; or NAME = [...];\nfunction comeetData(html, name) {\n  const m = String(html).match(new RegExp(`${name}\\\\s*=\\\\s*([\\\\[{][\\\\s\\\\S]*?[\\\\]}]);\\\\s*\\\\n`));\n  if (!m) return null;\n  try { return JSON.parse(m[1]); } catch (e) { return null; }\n}\n\n// Reads a board's answer (an HTTP node with full response, never failing) into one list of jobs:\n// { ok, problem, jobs: [{ id, title, location, url, israel, student, updated }] }\n// slug: the company's name on the board, for links that stay on the board (Greenhouse below)\nfunction readBoard(board, response, slug = '') {\n  const status = Number(response.statusCode || 0);\n  const raw = response.body ?? response.data ?? '';\n  if (status >= 400 || raw === '') return { ok: false, problem: `status ${status || 'none'}`, jobs: [] };\n  let data = raw;\n  if (typeof raw === 'string' && board !== 'Comeet') {\n    try { data = JSON.parse(raw); } catch (e) { return { ok: false, problem: 'not JSON', jobs: [] }; }\n  }\n  const job = (id, title, location, url, updated) => ({\n    id: String(id), title: String(title || '').trim(), location: String(location || ''), url,\n    israel: inIsrael(String(location || '')), student: STUDENT.test(String(title || '')), updated: updated || '',\n  });\n  if (board === 'Greenhouse') {\n    if (!Array.isArray(data.jobs)) return { ok: false, problem: 'no jobs list', jobs: [] };\n    // A company that shows its Greenhouse jobs on its own site gives that page as absolute_url\n    // (augury.com/careers/<id>?gh_jid=<id>): drawn by JavaScript, read as its general careers page.\n    // The board's own link is read through the Greenhouse API instead.\n    const link = (j) => (/greenhouse\\.io\\//i.test(j.absolute_url || '') || !slug\n      ? j.absolute_url : `https://job-boards.greenhouse.io/${slug}/jobs/${j.id}`);\n    return { ok: true, jobs: data.jobs.map((j) => job(j.id, j.title, j.location?.name, link(j), j.updated_at)) };\n  }\n  if (board === 'Lever') {\n    if (!Array.isArray(data)) return { ok: false, problem: 'no jobs list', jobs: [] };\n    return { ok: true, jobs: data.map((j) => job(j.id, j.text, [j.categories?.location, ...(j.categories?.allLocations || []), j.country].filter(Boolean).join(' / '), j.hostedUrl, j.createdAt ? new Date(j.createdAt).toISOString() : '')) };\n  }\n  if (board === 'SmartRecruiters') {\n    // An unknown company answers 200 with nothing found: that is no board\n    if (!Array.isArray(data.content) || !data.totalFound) return { ok: false, problem: 'no postings', jobs: [] };\n    return { ok: true, jobs: data.content.map((j) => job(j.id, j.name,\n      [j.location?.city, j.location?.country === 'il' ? 'Israel' : j.location?.country].filter(Boolean).join(', '),\n      `https://jobs.smartrecruiters.com/${j.company?.identifier || ''}/${j.id}`, j.releasedDate)) };\n  }\n  if (board === 'Comeet') {\n    const list = comeetData(data, 'COMPANY_POSITIONS_DATA');\n    if (!Array.isArray(list)) return { ok: false, problem: 'no positions on the page', jobs: [] };\n    return { ok: true, jobs: list.map((j) => job(j.uid, j.name,\n      [j.location?.name, j.location?.country === 'IL' && !/israel/i.test(j.location?.name || '') ? 'Israel' : ''].filter(Boolean).join(', '),\n      j.url_comeet_hosted_page || j.url_active_page, j.time_updated)) };\n  }\n  throw new Error(`Unknown job board: ${board}`);\n}\n\n// The board of a job link, to learn a company's board from any link I see\nfunction boardFromUrl(url) {\n  const u = String(url || '');\n  let m = u.match(/comeet\\.com\\/jobs\\/([\\w.-]+)\\/([0-9A-F]{2}\\.[0-9A-F]{3})/i);\n  if (m) return { board: 'Comeet', slug: `${m[1].toLowerCase()}/${m[2].toUpperCase()}` };\n  m = u.match(/(?:job-boards|boards)(?:\\.eu)?\\.greenhouse\\.io\\/(?:embed\\/job_app\\?for=)?([\\w-]+)/i);\n  if (m && m[1] !== 'embed') return { board: 'Greenhouse', slug: m[1].toLowerCase() };\n  m = u.match(/[?&]gh_jid=\\d+.*?[?&]for=([\\w-]+)|boards-api\\.greenhouse\\.io\\/v1\\/boards\\/([\\w-]+)/i);\n  if (m) return { board: 'Greenhouse', slug: (m[1] || m[2]).toLowerCase() };\n  m = u.match(/jobs\\.(?:eu\\.)?lever\\.co\\/([\\w-]+)/i);\n  if (m) return { board: 'Lever', slug: m[1].toLowerCase() };\n  m = u.match(/(?:jobs|careers)\\.smartrecruiters\\.com\\/([\\w-]+)/i);\n  if (m) return { board: 'SmartRecruiters', slug: m[1] };\n  return null;\n}\n\n// ---------- Job sites (Job Sites table): pages that list jobs of many companies\n// Getro: VC portfolio boards (careers.viola-group.com...). The page carries its jobs as data\n// (__NEXT_DATA__), each with a link to the company's own board, which teaches us that board.\n// JSON: a site's own job data (applytlv's /api/jobs, startupjobs' JSON Feed): every object with a\n// title and a link is a job.\n// Page: any other list page: JobPosting data for Google first, then an ItemList of job links\n// (shukshuk), else links whose text names a student role and whose address carries a job number.\n// Returns { ok, problem, jobs: [{ id, title, company, location, url, israel, student }] };\n// israel is null when the site does not say where the job is.\nfunction readSite(siteType, response, pageUrl) {\n  const status = Number(response.statusCode || 0);\n  const html = String(response.body ?? response.data ?? '');\n  if (status >= 400 || !html) return { ok: false, problem: `status ${status || 'none'}`, jobs: [] };\n  // A link on the page -> a full address. (n8n's Code nodes have no URL class, so no new URL())\n  const abs = (href) => {\n    // Hebrew in an address is sent encoded (%D7...), as a browser does\n    const h = String(href || '').trim().replace(/&amp;/g, '&').replace(/[^\\x00-\\x7F]+/g, (s) => encodeURIComponent(s));\n    if (/^https?:\\/\\//i.test(h)) return h;\n    const origin = String(pageUrl).match(/^https?:\\/\\/[^/?#]+/i)?.[0];\n    if (!origin || /^[a-z][a-z0-9+.-]*:/i.test(h)) return '';\n    if (h.startsWith('//')) return `https:${h}`;\n    if (h.startsWith('/')) return origin + h;\n    return String(pageUrl).split(/[?#]/)[0].replace(/[^/]*$/, '') + h;\n  };\n  const plain = (s) => String(s || '').replace(/&#(\\d+);/g, (_, n) => String.fromCharCode(Number(n)))\n    .replace(/&amp;/g, '&').replace(/&quot;/g, '\"').replace(/&#39;|&apos;/g, \"'\").replace(/&lt;/g, '<').replace(/&gt;/g, '>');\n  const make = (title, company, location, url) => ({\n    id: url, title: plain(title).trim(), company: String(company || '').trim(), location: String(location || ''), url,\n    israel: location ? inIsrael(String(location)) : null, student: STUDENT.test(String(title || '')),\n  });\n  if (siteType === 'Getro') {\n    const m = html.match(/<script id=\"__NEXT_DATA__\"[^>]*>([\\s\\S]*?)<\\/script>/);\n    if (!m) return { ok: false, problem: 'no page data', jobs: [] };\n    let data;\n    try { data = JSON.parse(m[1]); } catch (e) { return { ok: false, problem: 'unreadable page data', jobs: [] }; }\n    const jobs = [];\n    const walk = (o, depth) => {\n      if (!o || typeof o !== 'object' || depth > 14) return;\n      if (Array.isArray(o)) { o.forEach((x) => walk(x, depth + 1)); return; }\n      if (typeof o.title === 'string' && typeof o.url === 'string' && o.organization) {\n        const where = [...(o.locations || []), ...(o.searchableLocations || [])].join(' / ');\n        jobs.push(make(o.title, o.organization?.name, where, o.url));\n        return;\n      }\n      for (const v of Object.values(o)) walk(v, depth + 1);\n    };\n    walk(data, 0);\n    return { ok: true, jobs };\n  }\n  if (siteType === 'JSON') {\n    let data;\n    try { data = JSON.parse(html); } catch (e) { return { ok: false, problem: 'not JSON', jobs: [] }; }\n    const jobs = [];\n    const walk = (o, depth) => {\n      if (!o || typeof o !== 'object' || depth > 8) return;\n      if (Array.isArray(o)) { o.forEach((x) => walk(x, depth + 1)); return; }\n      if (typeof o.title === 'string' && /^https?:\\/\\//.test(String(o.url || ''))) {\n        const company = o.company?.name || o._job?.company || o.organization?.name || (typeof o.company === 'string' ? o.company : '');\n        const where = o.location?.name || o._job?.location || (typeof o.location === 'string' ? o.location : '') || o.city || '';\n        jobs.push(make(o.title, company, where, o.url));\n        return;\n      }\n      for (const v of Object.values(o)) walk(v, depth + 1);\n    };\n    walk(data, 0);\n    return { ok: true, jobs };\n  }\n  // Page: JobPosting data first\n  const jobs = [];\n  const listed = [];\n  for (const [, json] of html.matchAll(/<script[^>]+application\\/ld\\+json[^>]*>([\\s\\S]*?)<\\/script>/gi)) {\n    try {\n      const flat = (x) => (Array.isArray(x) ? x.flatMap(flat) : x && x['@graph'] ? flat(x['@graph'])\n        : x && x.itemListElement ? flat(x.itemListElement.map((e) => e.item || e)) : [x]);\n      for (const p of flat(JSON.parse(json.trim()))) {\n        if (!p || !String(p['@type']).includes('JobPosting') || !p.url) continue;\n        const loc = [].concat(p.jobLocation || []).map((l) => [l.address?.addressLocality, l.address?.addressCountry].filter(Boolean).join(', ')).join(' / ');\n        jobs.push(make(p.title, p.hiringOrganization?.name, loc, abs(p.url)));\n      }\n      // An ItemList of job links (not a BreadcrumbList): kept in case there is no JobPosting\n      const lists = [].concat(JSON.parse(json.trim())).flatMap((x) => (x && x['@graph'] ? x['@graph'] : [x]));\n      for (const l of lists) {\n        if (!l || l['@type'] !== 'ItemList') continue;\n        for (const e of l.itemListElement || []) {\n          const url = e.url || e.item?.url || (typeof e.item === 'string' ? e.item : '');\n          const name = e.name || e.item?.name || e.item?.title || '';\n          if (url && name) listed.push(make(name, '', '', abs(url)));\n        }\n      }\n    } catch (e) { /* a broken block: skip it */ }\n  }\n  if (!jobs.length) jobs.push(...listed);\n  if (!jobs.length) {\n    for (const [, href, inner] of html.matchAll(/<a\\b[^>]*href=\"([^\"#]+)\"[^>]*>([\\s\\S]{3,300}?)<\\/a>/gi)) {\n      const title = inner.replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim();\n      // A job's address carries its number (workfinder.co.il/job/904508/...); a category page does not\n      if (STUDENT.test(title) && title.length < 140 && /\\d{3,}/.test(href.split(/[?#]/)[0])) jobs.push(make(title, '', '', abs(href)));\n    }\n  }\n  const unique = [...new Map(jobs.filter((j) => j.url).map((j) => [j.url, j])).values()];\n  return { ok: true, jobs: unique };\n}\n\nconst companyKey = (name) => String(name || '').toLowerCase().replace(/\\b(ltd|inc|technologies|technology|group|israel)\\b/g, '').replace(/[^a-z0-9א-ת]/g, '');\n// ---------- end of job boards\n\n// One request per (board, name) to check: Claude's guesses plus simple forms of the company name.\nconst res = $input.first().json;\nif (res.stop_reason !== 'end_turn') throw new Error(`Unexpected stop_reason: ${res.stop_reason}`);\nconst out = JSON.parse((res.content || []).find((b) => b.type === 'text')?.text || 'null');\nconst known = new Set($('Build suggest request').first().json.known.map(companyKey));\nconst usage = res.usage || {};\nconst cost = ((usage.input_tokens || 0) * 2 + (usage.output_tokens || 0) * 10) / 1e6;\n\nconst companies = [];\nconst seen = new Set();\nfor (const c of out?.companies || []) {\n  const key = companyKey(c.name);\n  if (!key || known.has(key) || seen.has(key)) continue;\n  seen.add(key);\n  companies.push(c);\n}\n\nconst clean = (s) => String(s || '').trim().toLowerCase()\n  .replace(/^https?:\\/\\/[^/]+\\//, '').replace(/[^a-z0-9-]/g, '');\nconst forms = (name) => {\n  const base = String(name).toLowerCase().replace(/\\.(com|io|ai|co)\\b/g, '').replace(/[^a-z0-9 -]/g, '').trim();\n  return [base.replace(/[\\s-]+/g, ''), base.replace(/\\s+/g, '-')];\n};\nconst items = [];\ncompanies.forEach((c, index) => {\n  const g = c.board_guesses;\n  for (const [board, list] of [['Greenhouse', g.greenhouse], ['Lever', g.lever], ['SmartRecruiters', g.smartrecruiters]]) {\n    const slugs = [...new Set([...(list || []).map(clean), ...forms(c.name)].filter((s) => s.length >= 2))].slice(0, 3);\n    for (const slug of slugs) items.push({ json: { index, board, slug, url: boardListUrl(board, slug) } });\n  }\n});\nif (!items.length) throw new Error('No new companies to check');\nreturn items.map((i, n) => (n === 0 ? { json: { ...i.json, companies, cost } } : i));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2688,
+        0
+      ],
+      "id": "5ce041c7-1cec-5b27-b065-5aeb39453388",
+      "name": "Plan probes"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json,text/html;q=0.9"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "text",
+              "fullResponse": true
+            }
+          },
+          "timeout": 15000,
+          "batching": {
+            "batch": {
+              "batchSize": 10,
+              "batchInterval": 200
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2912,
+        0
+      ],
+      "id": "ff2e0996-cb5f-56fd-8b10-e3dbe30bf446",
+      "name": "Probe boards",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ---------- Job boards (shared by 06 - suggest companies and 07 - collect postings)\n// Public job lists, no key or token: Greenhouse, Lever and SmartRecruiters through their public\n// APIs, Comeet through the company's public careers page (never Comeet's token).\n// board_slug in Target Companies: the company's name on the board; for Comeet \"slug/uid\".\n\nconst ISRAEL = /israel|tel[\\s-]?aviv|herzliy|haifa|jerusalem|ramat[\\s-]?gan|petah[\\s-]?tik|petach[\\s-]?tik|netanya|be'?er[\\s-]?sheva|beersheba|yokneam|ra'?anana|rehovot|hod[\\s-]?hasharon|kfar[\\s-]?saba|caesarea|or[\\s-]?yehuda|bnei[\\s-]?brak|holon|rishon|airport[\\s-]?city|modi'?in|givatayim|ness[\\s-]?ziona|rosh[\\s-]?ha'?ayin|ישראל|תל[\\s-]?אביב|חיפה|ירושלים|הרצליה|רמת[\\s-]?גן|פתח[\\s-]?תקווה|נתניה|באר[\\s-]?שבע|יקנעם|רעננה|רחובות/i;\n// \"IL\" and \"ISR\" alone also mean Israel, but not next to the US: \"Chicago, IL / US\" is Illinois\nconst inIsrael = (location) => ISRAEL.test(location) || (/\\b(il|isr)\\b/i.test(location) && !/\\b(us|usa|united states)\\b/i.test(location));\n// Student and intern roles only\nconst STUDENT = /\\bstudent|\\bintern\\b|\\binterns\\b|internship|סטודנט|סטודנטית|משרת\\s*סטודנט|מתמח/i;\n\nconst BOARD_KINDS = ['Greenhouse', 'Lever', 'SmartRecruiters', 'Comeet'];\n\n// The public list of a board's open jobs\nfunction boardListUrl(board, slug, withText = false) {\n  const s = encodeURIComponent(String(slug).trim());\n  if (board === 'Greenhouse') return `https://boards-api.greenhouse.io/v1/boards/${s}/jobs${withText ? '?content=true' : ''}`;\n  if (board === 'Lever') return `https://api.lever.co/v0/postings/${s}?mode=json`;\n  if (board === 'SmartRecruiters') return `https://api.smartrecruiters.com/v1/companies/${s}/postings?limit=100`;\n  if (board === 'Comeet') {\n    const [name, uid] = String(slug).split('/');\n    return `https://www.comeet.com/jobs/${encodeURIComponent(name)}/${encodeURIComponent(uid)}`;\n  }\n  throw new Error(`Unknown job board: ${board}`);\n}\n\n// A data block a Comeet page puts in a script: NAME = {...}; or NAME = [...];\nfunction comeetData(html, name) {\n  const m = String(html).match(new RegExp(`${name}\\\\s*=\\\\s*([\\\\[{][\\\\s\\\\S]*?[\\\\]}]);\\\\s*\\\\n`));\n  if (!m) return null;\n  try { return JSON.parse(m[1]); } catch (e) { return null; }\n}\n\n// Reads a board's answer (an HTTP node with full response, never failing) into one list of jobs:\n// { ok, problem, jobs: [{ id, title, location, url, israel, student, updated }] }\n// slug: the company's name on the board, for links that stay on the board (Greenhouse below)\nfunction readBoard(board, response, slug = '') {\n  const status = Number(response.statusCode || 0);\n  const raw = response.body ?? response.data ?? '';\n  if (status >= 400 || raw === '') return { ok: false, problem: `status ${status || 'none'}`, jobs: [] };\n  let data = raw;\n  if (typeof raw === 'string' && board !== 'Comeet') {\n    try { data = JSON.parse(raw); } catch (e) { return { ok: false, problem: 'not JSON', jobs: [] }; }\n  }\n  const job = (id, title, location, url, updated) => ({\n    id: String(id), title: String(title || '').trim(), location: String(location || ''), url,\n    israel: inIsrael(String(location || '')), student: STUDENT.test(String(title || '')), updated: updated || '',\n  });\n  if (board === 'Greenhouse') {\n    if (!Array.isArray(data.jobs)) return { ok: false, problem: 'no jobs list', jobs: [] };\n    // A company that shows its Greenhouse jobs on its own site gives that page as absolute_url\n    // (augury.com/careers/<id>?gh_jid=<id>): drawn by JavaScript, read as its general careers page.\n    // The board's own link is read through the Greenhouse API instead.\n    const link = (j) => (/greenhouse\\.io\\//i.test(j.absolute_url || '') || !slug\n      ? j.absolute_url : `https://job-boards.greenhouse.io/${slug}/jobs/${j.id}`);\n    return { ok: true, jobs: data.jobs.map((j) => job(j.id, j.title, j.location?.name, link(j), j.updated_at)) };\n  }\n  if (board === 'Lever') {\n    if (!Array.isArray(data)) return { ok: false, problem: 'no jobs list', jobs: [] };\n    return { ok: true, jobs: data.map((j) => job(j.id, j.text, [j.categories?.location, ...(j.categories?.allLocations || []), j.country].filter(Boolean).join(' / '), j.hostedUrl, j.createdAt ? new Date(j.createdAt).toISOString() : '')) };\n  }\n  if (board === 'SmartRecruiters') {\n    // An unknown company answers 200 with nothing found: that is no board\n    if (!Array.isArray(data.content) || !data.totalFound) return { ok: false, problem: 'no postings', jobs: [] };\n    return { ok: true, jobs: data.content.map((j) => job(j.id, j.name,\n      [j.location?.city, j.location?.country === 'il' ? 'Israel' : j.location?.country].filter(Boolean).join(', '),\n      `https://jobs.smartrecruiters.com/${j.company?.identifier || ''}/${j.id}`, j.releasedDate)) };\n  }\n  if (board === 'Comeet') {\n    const list = comeetData(data, 'COMPANY_POSITIONS_DATA');\n    if (!Array.isArray(list)) return { ok: false, problem: 'no positions on the page', jobs: [] };\n    return { ok: true, jobs: list.map((j) => job(j.uid, j.name,\n      [j.location?.name, j.location?.country === 'IL' && !/israel/i.test(j.location?.name || '') ? 'Israel' : ''].filter(Boolean).join(', '),\n      j.url_comeet_hosted_page || j.url_active_page, j.time_updated)) };\n  }\n  throw new Error(`Unknown job board: ${board}`);\n}\n\n// The board of a job link, to learn a company's board from any link I see\nfunction boardFromUrl(url) {\n  const u = String(url || '');\n  let m = u.match(/comeet\\.com\\/jobs\\/([\\w.-]+)\\/([0-9A-F]{2}\\.[0-9A-F]{3})/i);\n  if (m) return { board: 'Comeet', slug: `${m[1].toLowerCase()}/${m[2].toUpperCase()}` };\n  m = u.match(/(?:job-boards|boards)(?:\\.eu)?\\.greenhouse\\.io\\/(?:embed\\/job_app\\?for=)?([\\w-]+)/i);\n  if (m && m[1] !== 'embed') return { board: 'Greenhouse', slug: m[1].toLowerCase() };\n  m = u.match(/[?&]gh_jid=\\d+.*?[?&]for=([\\w-]+)|boards-api\\.greenhouse\\.io\\/v1\\/boards\\/([\\w-]+)/i);\n  if (m) return { board: 'Greenhouse', slug: (m[1] || m[2]).toLowerCase() };\n  m = u.match(/jobs\\.(?:eu\\.)?lever\\.co\\/([\\w-]+)/i);\n  if (m) return { board: 'Lever', slug: m[1].toLowerCase() };\n  m = u.match(/(?:jobs|careers)\\.smartrecruiters\\.com\\/([\\w-]+)/i);\n  if (m) return { board: 'SmartRecruiters', slug: m[1] };\n  return null;\n}\n\n// ---------- Job sites (Job Sites table): pages that list jobs of many companies\n// Getro: VC portfolio boards (careers.viola-group.com...). The page carries its jobs as data\n// (__NEXT_DATA__), each with a link to the company's own board, which teaches us that board.\n// JSON: a site's own job data (applytlv's /api/jobs, startupjobs' JSON Feed): every object with a\n// title and a link is a job.\n// Page: any other list page: JobPosting data for Google first, then an ItemList of job links\n// (shukshuk), else links whose text names a student role and whose address carries a job number.\n// Returns { ok, problem, jobs: [{ id, title, company, location, url, israel, student }] };\n// israel is null when the site does not say where the job is.\nfunction readSite(siteType, response, pageUrl) {\n  const status = Number(response.statusCode || 0);\n  const html = String(response.body ?? response.data ?? '');\n  if (status >= 400 || !html) return { ok: false, problem: `status ${status || 'none'}`, jobs: [] };\n  // A link on the page -> a full address. (n8n's Code nodes have no URL class, so no new URL())\n  const abs = (href) => {\n    // Hebrew in an address is sent encoded (%D7...), as a browser does\n    const h = String(href || '').trim().replace(/&amp;/g, '&').replace(/[^\\x00-\\x7F]+/g, (s) => encodeURIComponent(s));\n    if (/^https?:\\/\\//i.test(h)) return h;\n    const origin = String(pageUrl).match(/^https?:\\/\\/[^/?#]+/i)?.[0];\n    if (!origin || /^[a-z][a-z0-9+.-]*:/i.test(h)) return '';\n    if (h.startsWith('//')) return `https:${h}`;\n    if (h.startsWith('/')) return origin + h;\n    return String(pageUrl).split(/[?#]/)[0].replace(/[^/]*$/, '') + h;\n  };\n  const plain = (s) => String(s || '').replace(/&#(\\d+);/g, (_, n) => String.fromCharCode(Number(n)))\n    .replace(/&amp;/g, '&').replace(/&quot;/g, '\"').replace(/&#39;|&apos;/g, \"'\").replace(/&lt;/g, '<').replace(/&gt;/g, '>');\n  const make = (title, company, location, url) => ({\n    id: url, title: plain(title).trim(), company: String(company || '').trim(), location: String(location || ''), url,\n    israel: location ? inIsrael(String(location)) : null, student: STUDENT.test(String(title || '')),\n  });\n  if (siteType === 'Getro') {\n    const m = html.match(/<script id=\"__NEXT_DATA__\"[^>]*>([\\s\\S]*?)<\\/script>/);\n    if (!m) return { ok: false, problem: 'no page data', jobs: [] };\n    let data;\n    try { data = JSON.parse(m[1]); } catch (e) { return { ok: false, problem: 'unreadable page data', jobs: [] }; }\n    const jobs = [];\n    const walk = (o, depth) => {\n      if (!o || typeof o !== 'object' || depth > 14) return;\n      if (Array.isArray(o)) { o.forEach((x) => walk(x, depth + 1)); return; }\n      if (typeof o.title === 'string' && typeof o.url === 'string' && o.organization) {\n        const where = [...(o.locations || []), ...(o.searchableLocations || [])].join(' / ');\n        jobs.push(make(o.title, o.organization?.name, where, o.url));\n        return;\n      }\n      for (const v of Object.values(o)) walk(v, depth + 1);\n    };\n    walk(data, 0);\n    return { ok: true, jobs };\n  }\n  if (siteType === 'JSON') {\n    let data;\n    try { data = JSON.parse(html); } catch (e) { return { ok: false, problem: 'not JSON', jobs: [] }; }\n    const jobs = [];\n    const walk = (o, depth) => {\n      if (!o || typeof o !== 'object' || depth > 8) return;\n      if (Array.isArray(o)) { o.forEach((x) => walk(x, depth + 1)); return; }\n      if (typeof o.title === 'string' && /^https?:\\/\\//.test(String(o.url || ''))) {\n        const company = o.company?.name || o._job?.company || o.organization?.name || (typeof o.company === 'string' ? o.company : '');\n        const where = o.location?.name || o._job?.location || (typeof o.location === 'string' ? o.location : '') || o.city || '';\n        jobs.push(make(o.title, company, where, o.url));\n        return;\n      }\n      for (const v of Object.values(o)) walk(v, depth + 1);\n    };\n    walk(data, 0);\n    return { ok: true, jobs };\n  }\n  // Page: JobPosting data first\n  const jobs = [];\n  const listed = [];\n  for (const [, json] of html.matchAll(/<script[^>]+application\\/ld\\+json[^>]*>([\\s\\S]*?)<\\/script>/gi)) {\n    try {\n      const flat = (x) => (Array.isArray(x) ? x.flatMap(flat) : x && x['@graph'] ? flat(x['@graph'])\n        : x && x.itemListElement ? flat(x.itemListElement.map((e) => e.item || e)) : [x]);\n      for (const p of flat(JSON.parse(json.trim()))) {\n        if (!p || !String(p['@type']).includes('JobPosting') || !p.url) continue;\n        const loc = [].concat(p.jobLocation || []).map((l) => [l.address?.addressLocality, l.address?.addressCountry].filter(Boolean).join(', ')).join(' / ');\n        jobs.push(make(p.title, p.hiringOrganization?.name, loc, abs(p.url)));\n      }\n      // An ItemList of job links (not a BreadcrumbList): kept in case there is no JobPosting\n      const lists = [].concat(JSON.parse(json.trim())).flatMap((x) => (x && x['@graph'] ? x['@graph'] : [x]));\n      for (const l of lists) {\n        if (!l || l['@type'] !== 'ItemList') continue;\n        for (const e of l.itemListElement || []) {\n          const url = e.url || e.item?.url || (typeof e.item === 'string' ? e.item : '');\n          const name = e.name || e.item?.name || e.item?.title || '';\n          if (url && name) listed.push(make(name, '', '', abs(url)));\n        }\n      }\n    } catch (e) { /* a broken block: skip it */ }\n  }\n  if (!jobs.length) jobs.push(...listed);\n  if (!jobs.length) {\n    for (const [, href, inner] of html.matchAll(/<a\\b[^>]*href=\"([^\"#]+)\"[^>]*>([\\s\\S]{3,300}?)<\\/a>/gi)) {\n      const title = inner.replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim();\n      // A job's address carries its number (workfinder.co.il/job/904508/...); a category page does not\n      if (STUDENT.test(title) && title.length < 140 && /\\d{3,}/.test(href.split(/[?#]/)[0])) jobs.push(make(title, '', '', abs(href)));\n    }\n  }\n  const unique = [...new Map(jobs.filter((j) => j.url).map((j) => [j.url, j])).values()];\n  return { ok: true, jobs: unique };\n}\n\nconst companyKey = (name) => String(name || '').toLowerCase().replace(/\\b(ltd|inc|technologies|technology|group|israel)\\b/g, '').replace(/[^a-z0-9א-ת]/g, '');\n// ---------- end of job boards\n\n// Keeps the companies whose board answers with at least one job in Israel, and for each one\n// the board with the most jobs in Israel. Records how many are student roles right now.\nconst asked = $('Plan probes').all().map((i) => i.json);\nconst { companies, cost } = asked[0];\nconst best = {};\n$input.all().forEach((item, n) => {\n  const { index, board, slug } = asked[n];\n  const read = readBoard(board, item.json, slug);\n  if (!read.ok) return;\n  const israel = read.jobs.filter((j) => j.israel);\n  if (!israel.length) return;\n  const found = { board, slug, israel: israel.length, students: israel.filter((j) => j.student).length, total: read.jobs.length };\n  const cur = best[index];\n  if (!cur || found.israel > cur.israel) best[index] = found;\n});\nconst kept = Object.entries(best).map(([i, b]) => ({ ...companies[Number(i)], ...b }));\nreturn [{ json: { suggested: companies.length, kept, cost } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3136,
+        0
+      ],
+      "id": "0ddc1302-c2f9-5123-8dbf-62db303c3d32",
+      "name": "Pick boards"
+    },
+    {
+      "parameters": {
+        "jsCode": "// New Target Companies rows: active, added by the suggestion, with the reason\nconst settings = $('Settings').first().json;\nconst user = $('Check user').first().json;\nconst { kept } = $input.first().json;\nconst today = $now.toFormat('yyyy-MM-dd');\nconst table = `https://api.airtable.com/v0/${settings.base_id}/${encodeURIComponent('Target Companies')}`;\nconst rows = kept.map((c) => ({\n  fields: {\n    company_name: c.name,\n    job_board: c.board,\n    board_slug: c.slug,\n    active: true,\n    added_by: 'Suggested',\n    reason: `${c.reason}\\n${c.israel} open jobs in Israel when checked, ${c.students} for students.`,\n    last_checked: today,\n    user: [user.record_id],\n  },\n}));\nconst inTens = (list) => Array.from({ length: Math.ceil(list.length / 10) }, (_, i) => list.slice(i * 10, i * 10 + 10));\nreturn inTens(rows).map((records) => ({ json: { url: table, body: { records, typecast: true } } }));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3360,
+        -120
+      ],
+      "id": "4f7bb841-177c-59b7-b8e0-211353d3e058",
+      "name": "Plan companies"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        3584,
+        -120
+      ],
+      "id": "f8664953-61b5-58f2-8e5b-825039396cd0",
+      "name": "Write companies",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// The Telegram summary of the suggestion run\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst { suggested, kept, cost } = $('Pick boards').first().json;\nconst sorted = [...kept].sort((a, b) => b.students - a.students || b.israel - a.israel);\nconst lines = [\n  `<b>Companies to scan: ${kept.length} added</b> (of ${suggested} suggested; the rest have no public board I can read)`,\n  '',\n  ...sorted.map((c) => `• ${esc(c.name)} (${c.board}): ${c.israel} jobs in Israel${c.students ? `, <b>${c.students} for students</b>` : ''}`),\n  '',\n  'Untick a company in Target Companies to stop scanning it; it will not be suggested again.',\n  `Cost: $${cost.toFixed(3)}`,\n];\nreturn [{ json: { text: lines.join('\\n').slice(0, 4000) } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3360,
+        120
+      ],
+      "id": "57481e82-9af2-5d3e-92be-9d849c67ac3f",
+      "name": "Build reply"
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "chatId": "={{ $('Check user').first().json.chat_id }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3584,
+        120
+      ],
+      "id": "e6e08e4c-9834-5923-b78b-ecbc8d4686ba",
+      "name": "Send summary",
+      "credentials": {
+        "telegramApi": {
+          "id": "JRUSc8S1S2c7RzW2",
+          "name": "Telegram - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "content": "## 06 · Suggest companies\nBy hand, and on the 1st of every month.\nMy profile → Sonnet suggests Israeli tech companies that hire students, with guesses of their job-board names → code checks every guess (Greenhouse, Lever, SmartRecruiters) → companies with jobs in Israel go to Target Companies (active) → Telegram summary.\nA company I untick is never suggested again. Comeet boards are learned from job links by `07`.",
+        "height": 220,
+        "width": 520,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -420
+      ],
+      "id": "bcd5e569-77ca-5838-8473-2bdf5bd2f7a5",
+      "name": "Note"
+    }
+  ],
+  "connections": {
+    "Run by hand": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every month": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Get user",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get user": {
+      "main": [
+        [
+          {
+            "node": "Check user",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check user": {
+      "main": [
+        [
+          {
+            "node": "Read CV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read CV": {
+      "main": [
+        [
+          {
+            "node": "Parse CV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse CV": {
+      "main": [
+        [
+          {
+            "node": "Get experience",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get experience": {
+      "main": [
+        [
+          {
+            "node": "Get skills",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get skills": {
+      "main": [
+        [
+          {
+            "node": "Build inventory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build inventory": {
+      "main": [
+        [
+          {
+            "node": "Get companies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get companies": {
+      "main": [
+        [
+          {
+            "node": "Build suggest request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build suggest request": {
+      "main": [
+        [
+          {
+            "node": "Ask Sonnet: suggest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Sonnet: suggest": {
+      "main": [
+        [
+          {
+            "node": "Plan probes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan probes": {
+      "main": [
+        [
+          {
+            "node": "Probe boards",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Probe boards": {
+      "main": [
+        [
+          {
+            "node": "Pick boards",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick boards": {
+      "main": [
+        [
+          {
+            "node": "Plan companies",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Build reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan companies": {
+      "main": [
+        [
+          {
+            "node": "Write companies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build reply": {
+      "main": [
+        [
+          {
+            "node": "Send summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "timezone": "Asia/Jerusalem",
+    "errorWorkflow": "errAlert90Notify"
+  },
+  "active": false,
+  "pinData": {},
+  "tags": []
+}

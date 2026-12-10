@@ -1,0 +1,34 @@
+# Skill Analyzer: local n8n stack
+# Start:  docker compose up -d
+# Stop:   docker compose down        (data stays in the n8n_data volume)
+# Logs:   docker compose logs -f n8n
+
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:${N8N_VERSION:-latest}
+    container_name: skill-analyzer-n8n
+    restart: unless-stopped
+    ports:
+      # Bound to localhost only: nothing on the network can reach n8n directly.
+      # Telegram is reached by long polling, so no public URL or tunnel is needed.
+      - "127.0.0.1:5678:5678"
+    environment:
+      - GENERIC_TIMEZONE=Asia/Jerusalem
+      - TZ=Asia/Jerusalem
+      # Encrypts stored credentials (API keys). Lives only in .env, never committed.
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY}
+      # Base URL for webhooks. Stays localhost: nothing is exposed.
+      - WEBHOOK_URL=${WEBHOOK_URL:-http://localhost:5678/}
+      - N8N_RUNNERS_ENABLED=true
+      - N8N_DIAGNOSTICS_ENABLED=false
+      - N8N_PERSONALIZATION_ENABLED=false
+    volumes:
+      - n8n_data:/home/node/.n8n
+      # Workflow JSON exports, version-controlled in this repo.
+      - ./workflows:/workflows
+      # Secrets n8n must read as files (Telegram bot token for polling).
+      # Git-ignored, read-only, inside the only folder n8n's file nodes may read.
+      - ./secrets:/home/node/.n8n-files/secrets:ro
+
+volumes:
+  n8n_data:

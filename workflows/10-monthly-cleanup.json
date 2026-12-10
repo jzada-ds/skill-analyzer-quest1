@@ -1,0 +1,429 @@
+{
+  "id": "cleanup10Monthly",
+  "name": "10 - monthly cleanup",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "f815089f-d438-57a6-8039-f34e7061bffd",
+      "name": "Run by hand"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "months",
+              "triggerAtDayOfMonth": 1,
+              "triggerAtHour": 13
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        200
+      ],
+      "id": "f1bd4f82-ebef-52e2-97cd-7830250360bf",
+      "name": "Every month"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Settings for this workflow\nreturn [{ json: {\n  \"base_id\": \"YOUR_AIRTABLE_BASE_ID\",\n  \"user_id\": \"jonathan\",\n  \"model_sonnet\": \"claude-sonnet-5-5\",\n  \"model_haiku\": \"claude-haiku-5-5\",\n  \"requirements_days\": 60,\n  \"posting_days\": 180,\n  \"max_rows\": 3000,\n  \"dry_run\": false\n} }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "2156841f-c4c0-5edb-9ee1-7c57c9147151",
+      "name": "Settings"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{ $('Settings').first().json.base_id }}/Users",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        448,
+        0
+      ],
+      "id": "93a31a5e-6297-5d9e-a9eb-5b92c40cf875",
+      "name": "Get user",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// My Users row: where the CV is, which chat gets the answer, and a filter for my rows\nconst { user_id } = $('Settings').first().json;\nconst row = ($input.first().json.records || []).find((r) => r.fields.user_id === user_id);\nif (!row) throw new Error(`No Users row with user_id \"${user_id}\"`);\nconst doc = String(row.fields.cv_doc_id || '').match(/\\/d\\/([\\w-]+)/);\nconst chat = String(row.fields.telegram_chat_id || '').trim();\nif (!chat) throw new Error('telegram_chat_id is empty');\nreturn [{ json: {\n  record_id: row.id,\n  cv_doc_id: doc ? doc[1] : String(row.fields.cv_doc_id).trim(),\n  chat_id: chat,\n  user_filter: `FIND(\",${user_id},\", \",\" & ARRAYJOIN({user}, \",\") & \",\")`,\n} }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ],
+      "id": "0229c92a-6d30-5c23-b8d4-f2928c6a6a75",
+      "name": "Check user"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.airtable.com/v0/{{ $('Settings').first().json.base_id }}/Job%20Postings",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "filterByFormula",
+              "value": "={{ $('Check user').first().json.user_filter }}"
+            },
+            {
+              "name": "fields[0]",
+              "value": "first_seen"
+            },
+            {
+              "name": "fields[1]",
+              "value": "analyzed_at"
+            },
+            {
+              "name": "fields[2]",
+              "value": "requirements"
+            },
+            {
+              "name": "fields[3]",
+              "value": "tailored_cvs"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "offset",
+                    "value": "={{ $response.body.offset }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body.offset }}",
+              "limitPagesFetched": true,
+              "maxRequests": 50
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        896,
+        0
+      ],
+      "id": "2ff79890-ed64-59ae-bb73-12c18303afed",
+      "name": "Get postings",
+      "executeOnce": true,
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monthly cleanup (2026-12-09): keeps Airtable small without scoring anything twice.\n//   - A posting first seen more than requirements_days ago loses its Job Requirements rows: 08's\n//     market map reads only the last 30 days, and its weekly snapshots keep the trend.\n//     The posting row stays, so 07 still knows it and does not score it again.\n//   - A posting first seen more than posting_days ago is deleted with its requirements. If it is\n//     still open and comes back, it is scored again (about $0.02).\n//   - A posting with a tailored CV (/tailor) is never touched, nor one without a first_seen date.\n// Output: one DELETE request per 10 rows (Airtable's limit), each item also carries the report.\nconst settings = $('Settings').first().json;\nconst postings = $('Get postings').all().flatMap((i) => i.json.records || []);\nconst today = settings.today || new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date());\nconst day = (s) => Date.parse(`${String(s).slice(0, 10)}T00:00:00Z`) / 86400000;\n\nconst requirementIds = [];\nconst postingIds = [];\nlet trimmed = 0;\nlet kept = 0;\nfor (const p of postings) {\n  const f = p.fields;\n  const seen = f.first_seen || f.analyzed_at;\n  if (!seen) continue;\n  if ((f.tailored_cvs || []).length) { kept += 1; continue; }\n  const age = day(today) - day(seen);\n  const reqs = f.requirements || [];\n  if (age > settings.posting_days) {\n    requirementIds.push(...reqs);\n    postingIds.push(p.id);\n  } else if (age > settings.requirements_days && reqs.length) {\n    requirementIds.push(...reqs);\n    trimmed += 1;\n  }\n}\nconst total = requirementIds.length + postingIds.length;\n// More than this in one month means something is wrong (a date field, a filter): stop, delete nothing\nif (total > settings.max_rows) throw new Error(`Cleanup would delete ${total} rows (limit ${settings.max_rows}): nothing was deleted`);\n\nconst tens = (list) => Array.from({ length: Math.ceil(list.length / 10) }, (_, i) => list.slice(i * 10, i * 10 + 10));\nconst url = (table, ids) => `https://api.airtable.com/v0/${settings.base_id}/${encodeURIComponent(table)}?${ids.map((id) => `records[]=${id}`).join('&')}`;\n// Requirements first, then the postings they belong to\nconst requests = [\n  ...tens(requirementIds).map((ids) => url('Job Requirements', ids)),\n  ...tens(postingIds).map((ids) => url('Job Postings', ids)),\n];\n\nconst verb = settings.dry_run ? 'Would delete' : 'Deleted';\nconst report = [\n  `<b>Monthly cleanup${settings.dry_run ? ' (dry run, nothing deleted)' : ''}</b>`,\n  `${postings.length} postings in Airtable.`,\n  total\n    ? [\n      trimmed ? `${verb} the requirements of ${trimmed} posting(s) first seen over ${settings.requirements_days} days ago (the postings stay, so they are not scored again).` : '',\n      postingIds.length ? `${verb} ${postingIds.length} posting(s) first seen over ${settings.posting_days} days ago, with their requirements.` : '',\n      `${verb} ${total} row(s) in all.`,\n    ].filter(Boolean).join('\\n')\n    : 'Nothing old enough to delete.',\n  kept ? `${kept} posting(s) with a tailored CV are kept whole.` : '',\n].filter(Boolean).join('\\n');\n\nconst summary = { report, dry_run: Boolean(settings.dry_run), rows: total };\nreturn requests.length ? requests.map((u) => ({ json: { url: u, ...summary } })) : [{ json: summary }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        0
+      ],
+      "id": "85563a1d-3cbe-5d01-a29e-2ea47804a3c0",
+      "name": "Plan cleanup"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Continues with the delete requests, unless this is a dry run\nreturn $input.all().filter((i) => i.json.url && !i.json.dry_run);\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        -100
+      ],
+      "id": "31960ac2-ccd7-5195-bda5-d3375a9ca382",
+      "name": "To delete"
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "={{ $json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 300
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1568,
+        -100
+      ],
+      "id": "25a52ad0-fb4e-5b21-b873-6a428ec4d074",
+      "name": "Delete",
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "ABBZJTm3KUdWB65B",
+          "name": "Airtable - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// One item for the report\nreturn [{ json: { report: $('Plan cleanup').first().json.report } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1792,
+        -100
+      ],
+      "id": "2dddf34a-d38e-50b0-851f-7916923a618b",
+      "name": "Deleted"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Continues (once) in a dry run or when there was nothing to delete\nconst items = $input.all();\nreturn items.some((i) => i.json.url && !i.json.dry_run) ? [] : [{ json: { report: items[0].json.report } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        100
+      ],
+      "id": "78cd01df-2d12-5332-b04d-45545f3a2b6c",
+      "name": "Nothing deleted"
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "chatId": "={{ $('Check user').first().json.chat_id }}",
+        "text": "={{ $json.report }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2016,
+        0
+      ],
+      "id": "8787dfac-656e-50d6-9310-fdda3c1904dc",
+      "name": "Send report",
+      "credentials": {
+        "telegramApi": {
+          "id": "JRUSc8S1S2c7RzW2",
+          "name": "Telegram - skill-analyzer"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "content": "## 10 · Monthly cleanup\n1st of the month, 13:00. Postings first seen over 60 days ago lose their `Job Requirements` rows (08 reads only the last 30 days; the posting row stays, so it is never scored twice). Postings over 180 days old are deleted with their requirements. Postings with a tailored CV are kept. Over 3,000 rows at once → stops without deleting. No Claude call.",
+        "height": 180,
+        "width": 1000,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -420
+      ],
+      "id": "cf25eaa6-c5b7-5757-bb2e-70a702f4bcd7",
+      "name": "Note"
+    }
+  ],
+  "connections": {
+    "Run by hand": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every month": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Get user",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get user": {
+      "main": [
+        [
+          {
+            "node": "Check user",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check user": {
+      "main": [
+        [
+          {
+            "node": "Get postings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get postings": {
+      "main": [
+        [
+          {
+            "node": "Plan cleanup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan cleanup": {
+      "main": [
+        [
+          {
+            "node": "To delete",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Nothing deleted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "To delete": {
+      "main": [
+        [
+          {
+            "node": "Delete",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delete": {
+      "main": [
+        [
+          {
+            "node": "Deleted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deleted": {
+      "main": [
+        [
+          {
+            "node": "Send report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Nothing deleted": {
+      "main": [
+        [
+          {
+            "node": "Send report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "timezone": "Asia/Jerusalem",
+    "errorWorkflow": "errAlert90Notify"
+  },
+  "active": false,
+  "pinData": {},
+  "tags": []
+}
