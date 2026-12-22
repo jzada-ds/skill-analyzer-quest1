@@ -1,0 +1,57 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    .w { display: inline-block; }
+    #wk-stage { position: absolute; inset: 0; }
+    #wk-c1 { position: absolute; left: 192px; top: 390px; width: 640px; font-size: 84px; font-weight: 600; letter-spacing: -0.024em; line-height: 1.14; color: #e9ebf3; }
+    .gold { color: #d6b888; }
+    #wk-card { position: absolute; left: 964px; top: 92px; width: 840px; height: 896px; background: #2e364f; border-radius: 36px; border-bottom-left-radius: 8px; box-shadow: 0 40px 90px rgba(15,19,34,0.6); color: #e9ebf3; }
+    #wk-t { position: absolute; left: 50px; top: 42px; font-size: 46px; font-weight: 700; line-height: 1.15; } #wk-s { position: absolute; left: 50px; top: 102px; font-size: 30px; line-height: 1.2; color: #b4bacd; }
+    #wk-k { position: absolute; left: 50px; top: 182px; font-size: 34px; font-weight: 600; line-height: 1.2; color: #d6b888; }
+    .gap { position: absolute; left: 34px; width: 772px; height: 114px; border-radius: 20px; background: #272e44; }
+    .gap .n { position: absolute; left: 28px; top: 17px; font-size: 38px; font-weight: 600; line-height: 1.15; } .gap .m { position: absolute; left: 28px; top: 65px; font-size: 29px; line-height: 1.2; color: #b4bacd; }
+    .pill { position: absolute; right: 24px; top: 28px; width: 196px; height: 58px; border-radius: 29px; font-size: 29px; font-weight: 600; display: flex; align-items: center; justify-content: center; background: #3f4768; color: #e9ebf3; }
+    #wk-on { background: #93c0aa; color: #20263a; }
+    #wk-task { position: absolute; left: 34px; top: 676px; width: 772px; height: 180px; border-radius: 20px; border: 3px solid #93c0aa; background: #2f3c50; }
+    #wk-tk { position: absolute; left: 26px; top: 20px; font-size: 29px; font-weight: 600; line-height: 1.2; color: #93c0aa; } #wk-tt { position: absolute; left: 26px; top: 64px; width: 700px; font-size: 37px; font-weight: 600; line-height: 1.2; text-wrap: balance; }
+    #wk-cur { position: absolute; left: 0; top: 0; }
+  </style>
+  <div id="root" data-composition-id="week" data-width="1920" data-height="1080">
+<div id="wk-stage">
+      <h2 id="wk-c1"><span class="w">Then</span> <span class="w">it</span> <span class="w">tells</span> <span class="w">me</span> <span class="w">what</span> <span class="w">to</span> <span class="w gold">learn</span> <span class="w gold">next.</span></h2>
+      <div id="wk-card" data-layout-allow-overflow>
+        <div id="wk-t">Weekly report</div><div id="wk-s">week of 6 Dec</div><div id="wk-k">3 gaps to close</div>
+        <div class="gap" id="wk-g0" style="top:242px"><div class="n">Linux</div><div class="m">Must in 2 of 6 postings</div><div class="pill" id="wk-off">To learn</div><div class="pill" id="wk-on" data-layout-allow-overlap>In progress</div></div>
+        <div class="gap" id="wk-g1" style="top:372px"><div class="n">Microsoft Excel</div><div class="m">Must in 2 of 6 postings</div><div class="pill">To learn</div></div>
+        <div class="gap" id="wk-g2" style="top:502px"><div class="n">TCP/IP networking</div><div class="m">Must in 2 of 6 postings</div><div class="pill">To learn</div></div>
+        <div id="wk-task"><div id="wk-tk">This week's task</div><div id="wk-tt">Start Linux: set up Ubuntu and run your app</div></div>
+      </div>
+      <div id="wk-cur" data-layout-allow-occlusion><svg width="60" height="60" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2.5 20 11l-7 2-3.2 6.8z" fill="#fff" stroke="#20263a" stroke-width="1.4" stroke-linejoin="round"/></svg></div>
+    </div>
+  </div>
+  <script>
+    (() => {
+      const tl = gsap.timeline({ paused: true });
+      const q = (s) => document.querySelectorAll(s);
+      // titles: word by word out of a blur, then dead still
+      const say = (sel, at, step = 0.07) => tl.fromTo(q(sel + " .w"), { opacity: 0, filter: "blur(9px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, stagger: step, ease: "power2.out" }, at);
+      const unsay = (sel, at) => tl.to(q(sel + " .w"), { opacity: 0, filter: "blur(9px)", duration: 0.18, stagger: 0.015, ease: "power2.in" }, at);
+      const T = (film) => film - 16;
+      tl.fromTo("#wk-card", { x: 640 }, { x: 0, duration: 0.6, ease: "expo.out" }, 0);
+      say("#wk-c1", T(16.05), 0.07);
+      // beat-grid: gaps at 16.50, 16.75, 17.00, the task at 17.25
+      tl.fromTo(q(".gap"), { opacity: 0, x: 130 }, { opacity: 1, x: 0, duration: 0.45, stagger: 0.25, ease: "expo.out" }, T(16.5));
+      tl.fromTo("#wk-task", { opacity: 0, scale: 0.92 }, { opacity: 1, scale: 1, duration: 0.45, ease: "expo.out" }, T(17.25));
+      tl.fromTo("#wk-cur", { x: 1960, y: 820 }, { x: 1716, y: 400, duration: 0.6, ease: "power3.inOut" }, T(17.85));
+      tl.to("#wk-cur", { scale: 0.8, duration: 0.07, ease: "power2.in" }, T(18.43));
+      tl.to("#wk-cur", { scale: 1, duration: 0.25, ease: "power2.out" }, T(18.52));
+      // beat-grid: the click at 18.50
+      tl.set("#wk-off", { opacity: 0 }, T(18.5));
+      tl.fromTo("#wk-on", { opacity: 0 }, { opacity: 1, duration: 0.03 }, T(18.48));
+      tl.fromTo("#wk-on", { scale: 0.84 }, { scale: 1, duration: 0.35, ease: "expo.out" }, T(18.5));
+      tl.to("#wk-cur", { x: 1760, y: 470, duration: 0.5, ease: "power2.inOut" }, T(18.8));
+      tl.to("#wk-stage", { opacity: 0, filter: "blur(12px)", duration: 0.2, ease: "power2.in" }, T(19.66));
+      window.__timelines["week"] = tl;
+    })();
+  </script>
+</template>

@@ -1,0 +1,113 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    .w { display: inline-block; }
+    .tl-cap { position: absolute; left: 192px; font-size: 84px; font-weight: 600; letter-spacing: -0.024em; line-height: 1.12; white-space: nowrap; color: #e9ebf3; }
+    #tl-c1 { top: 372px; } #tl-c2 { top: 492px; } #tl-c3 { top: 612px; }
+    .gold { color: #d6b888; }
+    #tl-panel { position: absolute; left: 1034px; top: 70px; width: 770px; height: 940px; background: #272e44; border: 3px solid #454d72; border-radius: 36px; overflow: hidden; box-shadow: 0 40px 90px rgba(15,19,34,0.6); }
+    #tl-head { position: absolute; left: 0; right: 0; top: 0; height: 104px; background: #272e44; border-bottom: 2px solid #3a4262; display: flex; align-items: center; gap: 22px; padding: 0 32px; z-index: 3; }
+    #tl-ava { width: 64px; height: 64px; border-radius: 50%; background: #d6b888; color: #20263a; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 38px; }
+    #tl-name { font-size: 35px; font-weight: 700; line-height: 1.1; color: #e9ebf3; } #tl-kind { font-size: 28px; color: #b4bacd; line-height: 1.15; }
+    #tl-body { position: absolute; left: 0; right: 0; top: 104px; bottom: 104px; overflow: hidden; background: #20263a; }
+    #tl-input { position: absolute; left: 0; right: 0; bottom: 0; height: 104px; background: #272e44; border-top: 2px solid #3a4262; z-index: 3; }
+    #tl-ph, #tl-cmd { position: absolute; left: 36px; top: 28px; font-size: 34px; line-height: 44px; white-space: nowrap; }
+    #tl-ph { color: #a0a8c4; } #tl-cmd { color: #e9ebf3; display: flex; } #tl-cmd .ch { display: none; }
+    #tl-caret { width: 3px; height: 42px; margin-left: 3px; background: #b1abda; }
+    #tl-send { position: absolute; right: 26px; top: 17px; width: 68px; height: 68px; border-radius: 50%; background: #b1abda; display: flex; align-items: center; justify-content: center; }
+    .bub { position: absolute; border-radius: 28px; font-size: 34px; line-height: 1.3; color: #e9ebf3; }
+    #tl-m1 { right: 28px; top: 28px; padding: 20px 32px; background: #575a86; border-bottom-right-radius: 6px; }
+    #tl-m2 { left: 28px; top: 130px; width: 640px; padding: 22px 32px; background: #2e364f; border-bottom-left-radius: 6px; }
+    #tl-judges { left: 28px; top: 286px; width: 686px; height: 176px; background: #2e364f; border-bottom-left-radius: 6px; }
+    .jd { position: absolute; top: 35px; width: 106px; height: 106px; }
+    .jd div { position: absolute; inset: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
+    .jd .off { background: #272e44; border: 3px solid #454d72; } .jd .on { background: #d6b888; }
+    #tl-card { left: 28px; top: 18px; width: 708px; height: 690px; padding: 36px 42px; background: #2e364f; border-bottom-left-radius: 6px; }
+    #tl-job { font-size: 40px; font-weight: 600; line-height: 1.15; }
+    #tl-row { display: flex; align-items: baseline; gap: 22px; margin-top: 6px; color: #d6b888; }
+    #tl-60 { font-size: 150px; line-height: 1; font-weight: 800; letter-spacing: -0.045em; } #tl-of { font-size: 50px; font-weight: 600; line-height: 1.1; }
+    #tl-chips { display: flex; gap: 10px; margin-top: 26px; } .chip { flex: 1; height: 24px; border-radius: 7px; background: #454d72; overflow: hidden; } .chip div { height: 24px; }
+    #tl-met { font-size: 32px; line-height: 1.25; color: #b4bacd; margin-top: 14px; }
+    .rq { display: flex; align-items: center; gap: 22px; height: 58px; font-size: 38px; } #tl-reqs { margin-top: 22px; }
+    #tl-pdf { position: absolute; left: 42px; right: 42px; bottom: 30px; height: 78px; border-radius: 18px; background: #3f4768; display: flex; align-items: center; gap: 20px; padding: 0 24px; font-size: 34px; font-weight: 500; }
+    #tl-pdfon { position: absolute; inset: 0; border-radius: 18px; background: #575a86; } #tl-pdf svg, #tl-pdf span { position: relative; }
+  </style>
+  <div id="root" data-composition-id="tailor" data-width="1920" data-height="1080">
+<h2 class="tl-cap" id="tl-c1"><span class="w">Send</span> <span class="w">a</span> <span class="w">job.</span></h2>
+    <h2 class="tl-cap" id="tl-c2"><span class="w">Five</span> <span class="w">judges</span> <span class="w">score</span> <span class="w">it.</span></h2>
+    <h2 class="tl-cap" id="tl-c3"><span class="w">Get</span> <span class="w">an</span> <span class="w gold">honest</span> <span class="w">score.</span></h2>
+    <div id="tl-panel" data-layout-allow-overflow>
+      <div id="tl-head"><div id="tl-ava">J</div><div><div id="tl-name">Joby</div><div id="tl-kind">bot</div></div></div>
+      <div id="tl-body">
+        <div class="bub" id="tl-m1">/tailor &lt;job link&gt;</div>
+        <div class="bub" id="tl-m2">Working on it: match score and a tailored CV</div>
+        <div class="bub" id="tl-judges"><div class="jd" id="tl-j0" style="left:34px"><div class="off"><svg class="ic" width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#b1abda" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /> <path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /> <path d="M7 21h10" /> <path d="M12 3v18" /> <path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" /></svg></div><div class="on"><svg class="ic" width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#20263a" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /> <path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /> <path d="M7 21h10" /> <path d="M12 3v18" /> <path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" /></svg></div></div><div class="jd" id="tl-j1" style="left:162px"><div class="off"><svg class="ic" width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#b1abda" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /> <path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /> <path d="M7 21h10" /> <path d="M12 3v18" /> <path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" /></svg></div><div class="on"><svg class="ic" width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#20263a" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /> <path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /> <path d="M7 21h10" /> <path d="M12 3v18" /> <path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" /></svg></div></div><div class="jd" id="tl-j2" style="left:290px"><div class="off"><svg class="ic" width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#b1abda" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /> <path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /> <path d="M7 21h10" /> <path d="M12 3v18" /> <path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" /></svg></div><div class="on"><svg class="ic" width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#20263a" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /> <path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /> <path d="M7 21h10" /> <path d="M12 3v18" /> <path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" /></svg></div></div><div class="jd" id="tl-j3" style="left:418px"><div class="off"><svg class="ic" width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#b1abda" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /> <path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /> <path d="M7 21h10" /> <path d="M12 3v18" /> <path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" /></svg></div><div class="on"><svg class="ic" width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#20263a" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /> <path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /> <path d="M7 21h10" /> <path d="M12 3v18" /> <path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" /></svg></div></div><div class="jd" id="tl-j4" style="left:546px"><div class="off"><svg class="ic" width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#b1abda" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /> <path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /> <path d="M7 21h10" /> <path d="M12 3v18" /> <path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" /></svg></div><div class="on"><svg class="ic" width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#20263a" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /> <path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /> <path d="M7 21h10" /> <path d="M12 3v18" /> <path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" /></svg></div></div></div>
+        <div class="bub" id="tl-card">
+          <div id="tl-job">Junior Data Scientist</div>
+          <div id="tl-row"><div id="tl-60">60</div><div id="tl-of">of 100: Stretch</div></div>
+          <div id="tl-chips"><div class="chip"><div class="fill" style="background:#93c0aa"></div></div><div class="chip"><div class="fill" style="background:#93c0aa"></div></div><div class="chip"><div class="fill" style="background:#93c0aa"></div></div><div class="chip"><div class="fill" style="background:#93c0aa"></div></div><div class="chip"><div class="fill" style="background:#d6b888"></div></div><div class="chip"><div class="fill" style="background:#d6b888"></div></div><div class="chip"><div class="fill" style="background:#d6b888"></div></div><div class="chip"><div class="fill" style="background:#d1a0b0"></div></div><div class="chip"><div class="fill" style="background:#d1a0b0"></div></div></div>
+          <div id="tl-met">4 met, 3 partial, 2 missing</div>
+          <div id="tl-reqs"><div class="rq"><svg class="ic" width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="#93c0aa" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>Python, ML frameworks</span></div><div class="rq"><svg class="ic" width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="#93c0aa" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>GenAI developer tools</span></div><div class="rq"><svg class="ic" width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="#d1a0b0" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18" /> <path d="m6 6 12 12" /></svg><span>Deep learning</span></div></div>
+          <div id="tl-pdf"><div id="tl-pdfon"></div><svg class="ic" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#e9ebf3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /> <path d="M14 2v4a2 2 0 0 0 2 2h4" /> <path d="M10 9H8" /> <path d="M16 13H8" /> <path d="M16 17H8" /></svg><span>One-page CV attached</span></div>
+        </div>
+      </div>
+      <div id="tl-input"><div id="tl-ph">Message</div><div id="tl-cmd" data-layout-ignore><span class="ch">/</span><span class="ch">t</span><span class="ch">a</span><span class="ch">i</span><span class="ch">l</span><span class="ch">o</span><span class="ch">r</span><span class="ch">&nbsp;</span><span class="ch">&lt;</span><span class="ch">j</span><span class="ch">o</span><span class="ch">b</span><span class="ch">&nbsp;</span><span class="ch">l</span><span class="ch">i</span><span class="ch">n</span><span class="ch">k</span><span class="ch">&gt;</span><div id="tl-caret"></div></div><div id="tl-send"><svg class="ic" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#20263a" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z" /> <path d="m21.854 2.147-10.94 10.939" /></svg></div></div>
+    </div>
+  </div>
+  <script>
+    (() => {
+      const tl = gsap.timeline({ paused: true });
+      const q = (s) => document.querySelectorAll(s);
+      // titles: word by word out of a blur, then dead still
+      const say = (sel, at, step = 0.07) => tl.fromTo(q(sel + " .w"), { opacity: 0, filter: "blur(9px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, stagger: step, ease: "power2.out" }, at);
+      const unsay = (sel, at) => tl.to(q(sel + " .w"), { opacity: 0, filter: "blur(9px)", duration: 0.18, stagger: 0.015, ease: "power2.in" }, at);
+      const T = (film) => film - 3.8;
+      const pop = (sel, at, origin) => {
+        tl.fromTo(sel, { scale: 0.7, y: 24 }, { scale: 1, y: 0, duration: 0.42, ease: "expo.out", transformOrigin: origin }, T(at));
+        tl.fromTo(sel, { opacity: 0 }, { opacity: 1, duration: 0.1 }, T(at));
+      };
+      tl.fromTo("#tl-panel", { y: 1060 }, { y: 0, duration: 0.7, ease: "expo.out" }, T(3.84));
+      say("#tl-c1", T(4.1));
+      // the command is typed, then sent. beat-grid: send 5.00s
+      tl.set("#tl-ph", { opacity: 0 }, T(4.35));
+      tl.fromTo("#tl-caret", { opacity: 0 }, { opacity: 1, duration: 0.01 }, T(4.3));
+      q("#tl-cmd .ch").forEach((c, i) => tl.set(c, { display: "block" }, T(4.35 + i * 0.035)));
+      tl.to("#tl-send", { scale: 0.8, duration: 0.08, ease: "power2.in" }, T(4.93));
+      tl.to("#tl-send", { scale: 1, duration: 0.3, ease: "power3.out" }, T(5.0));
+      tl.set("#tl-cmd", { opacity: 0 }, T(5.0));
+      tl.set("#tl-ph", { opacity: 1 }, T(5.0));
+      pop("#tl-m1", 5.0, "100% 100%");
+      pop("#tl-m2", 5.5, "0% 100%");
+      say("#tl-c2", T(6.0));
+      tl.to(q("#tl-c1 .w"), { color: "#7f88a8", duration: 0.3 }, T(6.0));
+      pop("#tl-judges", 6.2, "0% 0%");
+      // beat-grid: judges at 6.50, 6.75, 7.00, 7.25, 7.50
+      for (let i = 0; i < 5; i++) {
+        const at = T(6.5 + i * 0.25);
+        tl.fromTo("#tl-j" + i + " .on", { opacity: 0, scale: 0.5 }, { opacity: 1, scale: 1, duration: 0.28, ease: "back.out(1.6)" }, at);
+        tl.to("#tl-j" + i, { x: (2 - i) * 128, duration: 0.3, ease: "power3.in" }, T(7.7));
+      }
+      tl.to("#tl-judges", { opacity: 0, duration: 0.03 }, T(7.93));
+      tl.to(["#tl-m1", "#tl-m2"], { y: -330, duration: 0.4, ease: "power3.inOut" }, T(7.68));
+      // beat-locked: 8.00s (track 16.02s, where the music steps up)
+      tl.fromTo("#tl-card", { scale: 0.72 }, { scale: 1, duration: 0.6, ease: "expo.out", transformOrigin: "50% 45%" }, T(8.0));
+      tl.fromTo("#tl-card", { opacity: 0 }, { opacity: 1, duration: 0.03 }, T(7.95));
+      tl.fromTo("#tl-60", { scale: 1.45 }, { scale: 1, duration: 0.6, ease: "expo.out", transformOrigin: "20% 60%" }, T(8.0));
+      tl.fromTo("#tl-panel", { scale: 1.035 }, { scale: 1, duration: 0.7, ease: "expo.out", immediateRender: false }, T(8.0));
+      tl.fromTo("#tl-of", { opacity: 0, x: -30 }, { opacity: 1, x: 0, duration: 0.4, ease: "expo.out" }, T(8.2));
+      say("#tl-c3", T(8.0));
+      tl.to(q("#tl-c2 .w"), { color: "#7f88a8", duration: 0.3 }, T(8.0));
+      // beat-grid: nine chips from 8.25, the rows at 8.50, 8.75, 9.00
+      tl.fromTo(q(".chip .fill"), { scaleX: 0 }, { scaleX: 1, duration: 0.2, stagger: 0.1, ease: "power2.out", transformOrigin: "0% 50%" }, T(8.25));
+      tl.fromTo(q(".rq"), { opacity: 0, x: -34 }, { opacity: 1, x: 0, duration: 0.4, stagger: 0.25, ease: "expo.out" }, T(8.5));
+      tl.fromTo("#tl-met", { opacity: 0 }, { opacity: 1, duration: 0.2 }, T(8.9));
+      tl.fromTo("#tl-pdf", { opacity: 0, y: 34 }, { opacity: 1, y: 0, duration: 0.4, ease: "expo.out" }, T(9.25));
+      tl.fromTo("#tl-pdfon", { opacity: 0 }, { opacity: 1, duration: 0.08 }, T(10.5));
+      tl.to("#tl-pdf", { scale: 0.95, duration: 0.08, ease: "power2.in" }, T(10.46));
+      tl.to("#tl-pdf", { scale: 1, duration: 0.16, ease: "power2.out" }, T(10.54));
+      unsay("#tl-c1", T(10.6)); unsay("#tl-c2", T(10.6)); unsay("#tl-c3", T(10.6));
+      tl.to("#tl-panel", { opacity: 0, filter: "blur(14px)", duration: 0.3, ease: "power2.in" }, T(10.72));
+      window.__timelines["tailor"] = tl;
+    })();
+  </script>
+</template>

@@ -1,0 +1,4 @@
+I built a bot to find me a job. It gave me a 60/100.
+Joby scores a job against your real profile, then writes a one-page CV where every line has a source. No source? No line.
+github.com/jzada-ds/skill-analyzer-quest1
+Music: Sascha Ende, ende.app (CC BY 4.0)
