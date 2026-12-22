@@ -1,3 +1,7 @@
+<a href="brag-output/brag.mp4"><img src="docs/images/video-preview.webp" width="100%" alt="Joby in 24 seconds. I built a bot to find me a job, and it gave me a 60 out of 100. I send a job, five judges score it, every line of the CV has a source, and a weekly report tells me what to learn next"></a>
+
+**[Full video with sound](brag-output/brag.mp4)** (MP4, 24 seconds). Music: [Sascha Ende](https://ende.app), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 ![Joby: send a job, get an honest score and a CV where every line has a source. Plus a weekly report of what the market asks for and what to learn next](docs/images/cover.png)
 
 # Joby
@@ -270,7 +274,8 @@ docker exec skill-analyzer-n8n n8n publish:workflow --id=tailor04FlowB001
 
 ```
 workflows/        the 12 n8n workflows (02-11 and 90 are generated from src/)
-docs/images/      screenshots
+docs/images/      screenshots and the video preview
+brag-output/      the video, its poster and its source
 src/
   bot/            03 - telegram bot
   profile_build/  02 - profile build
